@@ -1,0 +1,70 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum EstadoUsuario {
+  activo
+  suspendido
+
+  @@map("estado_usuario")
+}
+
+model Persona {
+  id_persona        String    @id @default(uuid()) @db.Uuid
+  nombres           String?   @db.VarChar(120)
+  apellidos         String?   @db.VarChar(120)
+  fecha_nacimiento  DateTime? @db.Date
+  sector_residencia String?   @db.VarChar(120)
+  creado_en         DateTime  @default(now()) @db.Timestamptz(3)
+  usuario           Usuario?
+
+  @@map("persona")
+}
+
+model Usuario {
+  id_usuario           String        @id @default(uuid()) @db.Uuid
+  id_persona           String        @unique @db.Uuid
+  google_subject       String        @unique @db.VarChar(255)
+  correo               String        @db.VarChar(255)
+  correo_verificado    Boolean
+  perfil_completo      Boolean       @default(false)
+  estado               EstadoUsuario @default(activo)
+  puntos_proyeccion    Int           @default(0)
+  estrellas_proyeccion Decimal       @default(5) @db.Decimal(3, 1)
+  version              Int           @default(1)
+  creado_en            DateTime      @default(now()) @db.Timestamptz(3)
+  actualizado_en       DateTime      @updatedAt @db.Timestamptz(3)
+  persona              Persona       @relation(fields: [id_persona], references: [id_persona], onDelete: Restrict)
+  roles                UsuarioRol[]
+
+  @@map("usuario")
+}
+
+model Rol {
+  id_rol      String       @id @default(uuid()) @db.Uuid
+  nombre      String       @unique @db.VarChar(40)
+  descripcion String?
+  usuarios    UsuarioRol[]
+
+  @@map("rol")
+}
+
+model UsuarioRol {
+  id_usuario_rol String   @id @default(uuid()) @db.Uuid
+  id_usuario     String   @db.Uuid
+  id_rol         String   @db.Uuid
+  asignado_en    DateTime @default(now()) @db.Timestamptz(3)
+  usuario        Usuario  @relation(fields: [id_usuario], references: [id_usuario], onDelete: Restrict)
+  rol            Rol      @relation(fields: [id_rol], references: [id_rol], onDelete: Restrict)
+
+  @@unique([id_usuario, id_rol])
+  @@index([id_rol])
+  @@map("usuario_rol")
+}
