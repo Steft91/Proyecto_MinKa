@@ -1,0 +1,57 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TipoMovimiento {
+  participacion
+  cancelacion_tardia
+  inasistencia
+  correccion
+
+  @@map("tipo_movimiento")
+}
+
+model SaldoReputacion {
+  id_usuario     String                 @id @db.Uuid
+  puntos         Int                    @default(0)
+  estrellas      Decimal                @default(5) @db.Decimal(3, 1)
+  version        Int                    @default(1)
+  actualizado_en DateTime               @updatedAt @db.Timestamptz(3)
+  movimientos    MovimientoReputacion[]
+
+  @@map("saldo_reputacion")
+}
+
+model MovimientoReputacion {
+  id_movimiento     String          @id @default(uuid()) @db.Uuid
+  id_usuario        String          @db.Uuid
+  evento_id         String          @unique @db.VarChar(180)
+  tipo              TipoMovimiento
+  puntos_delta      Int
+  estrellas_delta   Decimal         @db.Decimal(3, 1)
+  puntos_despues    Int
+  estrellas_despues Decimal         @db.Decimal(3, 1)
+  creado_en         DateTime        @default(now()) @db.Timestamptz(3)
+  saldo             SaldoReputacion @relation(fields: [id_usuario], references: [id_usuario], onDelete: Restrict)
+
+  @@index([id_usuario, creado_en])
+  @@map("movimiento_reputacion")
+}
+
+model EventoOutbox {
+  id_evento   String   @id @default(uuid()) @db.Uuid
+  clave       String   @unique @db.VarChar(180)
+  tipo        String   @db.VarChar(100)
+  id_agregado String   @db.Uuid
+  payload     Json
+  creado_en   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@map("outbox_evento")
+}
