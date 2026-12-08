@@ -1,0 +1,56 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum EstadoEntrega {
+  pendiente
+  enviando
+  entregada
+  fallida
+
+  @@map("estado_entrega")
+}
+
+model Notificacion {
+  id_notificacion String        @id @default(uuid()) @db.Uuid
+  evento_clave    String        @unique @db.VarChar(180)
+  id_destinatario String        @db.Uuid
+  payload         Json
+  estado          EstadoEntrega @default(pendiente)
+  intentos        Int           @default(0)
+  proximo_intento DateTime      @default(now()) @db.Timestamptz(3)
+  token_reclamo   String?       @db.VarChar(36)
+  reclamo_hasta   DateTime?     @db.Timestamptz(3)
+  entregada_en    DateTime?     @db.Timestamptz(3)
+  ultimo_error    String?
+  creada_en       DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([estado, proximo_intento])
+  @@map("notificacion")
+}
+
+model EnvioCorreo {
+  id_envio        String        @id @default(uuid()) @db.Uuid
+  evento_clave    String        @unique @db.VarChar(180)
+  destinatario    String        @db.VarChar(320)
+  asunto          String        @db.VarChar(300)
+  cuerpo          String
+  estado          EstadoEntrega @default(pendiente)
+  intentos        Int           @default(0)
+  proximo_intento DateTime      @default(now()) @db.Timestamptz(3)
+  token_reclamo   String?       @db.VarChar(36)
+  reclamo_hasta   DateTime?     @db.Timestamptz(3)
+  entregada_en    DateTime?     @db.Timestamptz(3)
+  ultimo_error    String?
+  creada_en       DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([estado, proximo_intento])
+  @@map("envio_correo")
+}
