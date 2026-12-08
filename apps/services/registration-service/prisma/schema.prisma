@@ -1,0 +1,74 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum EstadoInscripcion {
+  activa
+  pendiente_suspension
+  cancelada_ciudadano
+  cancelada_suspension
+  cancelada_actividad
+
+  @@map("estado_inscripcion")
+}
+
+model ProyeccionActividad {
+  id_actividad   String        @id @db.Uuid
+  titulo         String        @db.VarChar(180)
+  inicio         DateTime      @db.Timestamptz(3)
+  cupo_maximo    Int
+  publicada      Boolean       @default(false)
+  version        Int
+  actualizada_en DateTime      @updatedAt @db.Timestamptz(3)
+  inscripciones  Inscripcion[]
+
+  @@map("actividad_proyeccion")
+}
+
+model ProyeccionElegibilidad {
+  id_usuario      String   @id @db.Uuid
+  cuenta_activa   Boolean
+  perfil_completo Boolean
+  mayor_edad      Boolean
+  version         Int
+  actualizada_en  DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("elegibilidad_usuario_proyeccion")
+}
+
+model Inscripcion {
+  id_inscripcion         String              @id @default(uuid()) @db.Uuid
+  id_usuario             String              @db.Uuid
+  id_actividad           String              @db.Uuid
+  estado                 EstadoInscripcion   @default(activa)
+  inscrita_en            DateTime            @default(now()) @db.Timestamptz(3)
+  cancelada_en           DateTime?           @db.Timestamptz(3)
+  motivo_cancelacion     String?             @db.VarChar(255)
+  penalizacion_pendiente Boolean             @default(false)
+  actividad              ProyeccionActividad @relation(fields: [id_actividad], references: [id_actividad], onDelete: Restrict)
+
+  @@unique([id_usuario, id_actividad])
+  @@index([id_actividad, estado])
+  @@index([id_usuario, inscrita_en])
+  @@map("inscripcion")
+}
+
+model EventoOutbox {
+  id_evento    String    @id @default(uuid()) @db.Uuid
+  evento_clave String    @unique @db.VarChar(180)
+  tipo_evento  String    @db.VarChar(100)
+  id_agregado  String    @db.Uuid
+  payload_json Json
+  ocurrido_en  DateTime  @default(now()) @db.Timestamptz(3)
+  publicado_en DateTime? @db.Timestamptz(3)
+
+  @@index([publicado_en, ocurrido_en])
+  @@map("outbox_evento")
+}

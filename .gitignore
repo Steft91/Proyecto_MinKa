@@ -7,6 +7,7 @@ coverage/
 .nx/
 *.tsbuildinfo
 apps/api/src/generated/
+apps/services/*/src/generated/
 
 # Local environment and secrets
 .env

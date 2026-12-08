@@ -4,6 +4,7 @@
   "workspaces": [
     "apps/web",
     "apps/api",
+    "apps/services/*",
     "packages/contracts"
   ],
   "scripts": {
@@ -11,6 +12,10 @@
     "start:api": "npm --workspace apps/api run start:dev",
     "build:web": "npm --workspace apps/web run build",
     "build:api": "npm --workspace apps/api run build",
+    "start:registration": "npm --workspace @minka/registration-service run start:dev",
+    "build:registration": "npm --workspace @minka/registration-service run build",
+    "db:registration:generate": "npm --workspace @minka/registration-service run db:generate",
+    "db:registration:migrate": "npm --workspace @minka/registration-service run db:migrate",
     "test:web": "npm --workspace apps/web test -- --watch=false",
     "test:api": "npm --workspace apps/api run test",
     "docker:up": "docker compose up -d postgres",

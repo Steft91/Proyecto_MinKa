@@ -1,0 +1,377 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnprocessableEntityException,
+} from "@nestjs/common";
+import { PrismaService } from "./database/prisma.service.js";
+import type {
+  ActivityCapacityProjectionDto,
+  UserEligibilityProjectionDto,
+} from "./dto/projection.dto.js";
+import type { CancelRegistrationDto } from "./dto/cancel-registration.dto.js";
+import type { Prisma } from "./generated/prisma/client.js";
+
+const ACTIVE_STATUS = "activa";
+const PENDING_SUSPENSION = "pendiente_suspension";
+const CANCELLED_BY_USER = "cancelada_ciudadano";
+const CANCELLED_BY_SUSPENSION = "cancelada_suspension";
+const LATE_CANCEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+@Injectable()
+export class RegistrationService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async upsertActivityProjection(
+    activityId: string,
+    input: ActivityCapacityProjectionDto,
+  ) {
+    return this.prisma.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_actividad FROM actividad_proyeccion WHERE id_actividad = ${activityId}::uuid FOR UPDATE`;
+      const existing = await tx.proyeccionActividad.findUnique({
+        where: { id_actividad: activityId },
+      });
+      if (existing && input.version <= existing.version) {
+        throw new ConflictException({
+          codigo: "VERSION_ACTIVIDAD_OBSOLETA",
+          mensaje: "La versión recibida no es más reciente.",
+        });
+      }
+
+      const occupied = await tx.inscripcion.count({
+        where: {
+          id_actividad: activityId,
+          estado: { in: [ACTIVE_STATUS, PENDING_SUSPENSION] },
+        },
+      });
+      if (input.cupo_maximo < occupied) {
+        throw new ConflictException({
+          codigo: "CUPO_MENOR_A_INSCRITOS",
+          mensaje:
+            "No se puede reducir el cupo por debajo de las inscripciones activas.",
+        });
+      }
+
+      const data = {
+        titulo: input.titulo.trim(),
+        inicio: new Date(input.inicio),
+        cupo_maximo: input.cupo_maximo,
+        publicada: input.publicada,
+        version: input.version,
+      };
+      return existing
+        ? tx.proyeccionActividad.update({
+            where: { id_actividad: activityId },
+            data,
+          })
+        : tx.proyeccionActividad.create({
+            data: { id_actividad: activityId, ...data },
+          });
+    });
+  }
+
+  async upsertEligibilityProjection(
+    userId: string,
+    input: UserEligibilityProjectionDto,
+  ) {
+    return this.prisma.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_usuario FROM elegibilidad_usuario_proyeccion WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
+      const existing = await tx.proyeccionElegibilidad.findUnique({
+        where: { id_usuario: userId },
+      });
+      if (existing && input.version <= existing.version) {
+        throw new ConflictException({
+          codigo: "VERSION_CUENTA_OBSOLETA",
+          mensaje: "La versión recibida no es más reciente.",
+        });
+      }
+      const data = {
+        cuenta_activa: input.cuenta_activa,
+        perfil_completo: input.perfil_completo,
+        mayor_edad: input.mayor_edad,
+        version: input.version,
+      };
+      const projection = existing
+        ? tx.proyeccionElegibilidad.update({
+            where: { id_usuario: userId },
+            data,
+          })
+        : tx.proyeccionElegibilidad.create({
+            data: { id_usuario: userId, ...data },
+          });
+      const savedProjection = await projection;
+
+      if (!input.cuenta_activa) {
+        const registrations = await tx.inscripcion.findMany({
+          where: { id_usuario: userId, estado: ACTIVE_STATUS },
+          select: { id_inscripcion: true, id_actividad: true },
+        });
+        for (const registration of registrations) {
+          await tx.inscripcion.update({
+            where: { id_inscripcion: registration.id_inscripcion },
+            data: { estado: PENDING_SUSPENSION },
+          });
+          await tx.eventoOutbox.create({
+            data: {
+              evento_clave: `registration:${registration.id_inscripcion}:suspension-pending:${input.version}`,
+              tipo_evento: "RegistrationSuspensionPending.v1",
+              id_agregado: registration.id_inscripcion,
+              payload_json: {
+                registrationId: registration.id_inscripcion,
+                userId,
+                activityId: registration.id_actividad,
+                accountVersion: input.version,
+              } as Prisma.InputJsonValue,
+            },
+          });
+        }
+      } else if (!existing?.cuenta_activa) {
+        const cutoff = new Date(Date.now() + LATE_CANCEL_WINDOW_MS);
+        const registrations = await tx.inscripcion.findMany({
+          where: {
+            id_usuario: userId,
+            estado: PENDING_SUSPENSION,
+            actividad: { inicio: { gt: cutoff } },
+          },
+          select: { id_inscripcion: true },
+        });
+        for (const registration of registrations) {
+          await tx.inscripcion.updateMany({
+            where: {
+              id_inscripcion: registration.id_inscripcion,
+              estado: PENDING_SUSPENSION,
+            },
+            data: { estado: ACTIVE_STATUS },
+          });
+        }
+      }
+      return savedProjection;
+    });
+  }
+
+  async create(userId: string, activityId: string) {
+    return this.prisma.client.$transaction(async (tx) => {
+      // Serialize reservations per activity so simultaneous requests cannot oversell capacity.
+      await tx.$queryRaw`SELECT id_actividad FROM actividad_proyeccion WHERE id_actividad = ${activityId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id_usuario FROM elegibilidad_usuario_proyeccion WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
+
+      const eligibility = await tx.proyeccionElegibilidad.findUnique({
+        where: { id_usuario: userId },
+      });
+      if (
+        !eligibility ||
+        !eligibility.cuenta_activa ||
+        !eligibility.perfil_completo ||
+        !eligibility.mayor_edad
+      ) {
+        throw new ForbiddenException({
+          codigo: "CUENTA_NO_ELEGIBLE",
+          mensaje:
+            "Tu cuenta debe estar activa, tener el perfil completo y ser mayor de edad para inscribirte.",
+        });
+      }
+
+      const activity = await tx.proyeccionActividad.findUnique({
+        where: { id_actividad: activityId },
+      });
+      if (!activity || !activity.publicada) {
+        throw new NotFoundException({
+          codigo: "ACTIVIDAD_NO_DISPONIBLE",
+          mensaje: "La actividad no está publicada o no existe.",
+        });
+      }
+      if (activity.inicio.getTime() <= Date.now()) {
+        throw new UnprocessableEntityException({
+          codigo: "ACTIVIDAD_NO_FUTURA",
+          mensaje: "Solo puedes inscribirte en actividades futuras.",
+        });
+      }
+
+      const existing = await tx.inscripcion.findUnique({
+        where: {
+          id_usuario_id_actividad: {
+            id_usuario: userId,
+            id_actividad: activityId,
+          },
+        },
+      });
+      if (
+        existing &&
+        ![CANCELLED_BY_USER, CANCELLED_BY_SUSPENSION].includes(existing.estado)
+      ) {
+        throw new ConflictException({
+          codigo: "INSCRIPCION_DUPLICADA",
+          mensaje: "Ya tienes una inscripción para esta actividad.",
+        });
+      }
+
+      const occupied = await tx.inscripcion.count({
+        where: {
+          id_actividad: activityId,
+          estado: { in: [ACTIVE_STATUS, PENDING_SUSPENSION] },
+        },
+      });
+      if (occupied >= activity.cupo_maximo) {
+        throw new ConflictException({
+          codigo: "CUPOS_AGOTADOS",
+          mensaje: "No hay cupos disponibles.",
+        });
+      }
+
+      const now = new Date();
+      const registration = existing
+        ? await tx.inscripcion.update({
+            where: { id_inscripcion: existing.id_inscripcion },
+            data: {
+              estado: ACTIVE_STATUS,
+              inscrita_en: now,
+              cancelada_en: null,
+              motivo_cancelacion: null,
+              penalizacion_pendiente: false,
+            },
+          })
+        : await tx.inscripcion.create({
+            data: { id_usuario: userId, id_actividad: activityId },
+          });
+
+      await tx.eventoOutbox.create({
+        data: {
+          evento_clave: `registration:${registration.id_inscripcion}:created:${now.toISOString()}`,
+          tipo_evento: "RegistrationCreated.v1",
+          id_agregado: registration.id_inscripcion,
+          payload_json: {
+            registrationId: registration.id_inscripcion,
+            userId,
+            activityId,
+          },
+        },
+      });
+      return { ...registration, actividad: activity };
+    });
+  }
+
+  getMine(userId: string) {
+    return this.prisma.client.inscripcion.findMany({
+      where: { id_usuario: userId },
+      orderBy: { inscrita_en: "desc" },
+      include: { actividad: true },
+    });
+  }
+
+  async cancel(
+    userId: string,
+    registrationId: string,
+    input?: CancelRegistrationDto,
+  ) {
+    return this.prisma.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_usuario FROM elegibilidad_usuario_proyeccion WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id_inscripcion FROM inscripcion WHERE id_inscripcion = ${registrationId}::uuid FOR UPDATE`;
+      const registration = await tx.inscripcion.findUnique({
+        where: { id_inscripcion: registrationId },
+        include: { actividad: true },
+      });
+      if (!registration)
+        throw new NotFoundException("Inscripción no encontrada.");
+      if (registration.id_usuario !== userId)
+        throw new ForbiddenException(
+          "No puedes cancelar una inscripción ajena.",
+        );
+      const eligibility = await tx.proyeccionElegibilidad.findUnique({
+        where: { id_usuario: userId },
+      });
+      if (
+        !eligibility?.cuenta_activa ||
+        !eligibility.perfil_completo ||
+        !eligibility.mayor_edad
+      ) {
+        throw new ForbiddenException(
+          "Tu cuenta debe estar activa, tener el perfil completo y ser mayor de edad para cancelar una inscripción.",
+        );
+      }
+      if (registration.estado !== ACTIVE_STATUS)
+        throw new ConflictException("La inscripción ya no está activa.");
+
+      const now = new Date();
+      const late =
+        registration.actividad.inicio.getTime() - now.getTime() <=
+        LATE_CANCEL_WINDOW_MS;
+      const updated = await tx.inscripcion.update({
+        where: { id_inscripcion: registrationId },
+        data: {
+          estado: CANCELLED_BY_USER,
+          cancelada_en: now,
+          motivo_cancelacion: input?.motivo?.trim() || null,
+          penalizacion_pendiente: late,
+        },
+      });
+      await tx.eventoOutbox.create({
+        data: {
+          evento_clave: `registration:${registrationId}:cancelled:${now.toISOString()}`,
+          tipo_evento: "RegistrationCancelled.v1",
+          id_agregado: registrationId,
+          payload_json: {
+            registrationId,
+            userId,
+            activityId: registration.id_actividad,
+            lateCancellation: late,
+            reason: input?.motivo?.trim() || null,
+          },
+        },
+      });
+      return { ...updated, penalizacion_pendiente: late };
+    });
+  }
+
+  async processSuspensions(cutoff: Date): Promise<number> {
+    const due = await this.prisma.client.inscripcion.findMany({
+      where: {
+        estado: PENDING_SUSPENSION,
+        actividad: { inicio: { lte: cutoff } },
+      },
+      select: { id_inscripcion: true },
+      take: 100,
+      orderBy: { id_inscripcion: "asc" },
+    });
+    let released = 0;
+    for (const candidate of due) {
+      const changed = await this.prisma.client.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id_inscripcion FROM inscripcion WHERE id_inscripcion = ${candidate.id_inscripcion}::uuid FOR UPDATE`;
+        const current = await tx.inscripcion.findUnique({
+          where: { id_inscripcion: candidate.id_inscripcion },
+          include: { actividad: true },
+        });
+        if (
+          !current ||
+          current.estado !== PENDING_SUSPENSION ||
+          current.actividad.inicio > cutoff
+        )
+          return false;
+        const now = new Date();
+        await tx.inscripcion.update({
+          where: { id_inscripcion: current.id_inscripcion },
+          data: {
+            estado: CANCELLED_BY_SUSPENSION,
+            cancelada_en: now,
+            penalizacion_pendiente: false,
+          },
+        });
+        await tx.eventoOutbox.create({
+          data: {
+            evento_clave: `registration:${current.id_inscripcion}:suspension-release`,
+            tipo_evento: "RegistrationReleasedForSuspension.v1",
+            id_agregado: current.id_inscripcion,
+            payload_json: {
+              registrationId: current.id_inscripcion,
+              userId: current.id_usuario,
+              activityId: current.id_actividad,
+            } as Prisma.InputJsonValue,
+          },
+        });
+        return true;
+      });
+      if (changed) released += 1;
+    }
+    return released;
+  }
+}

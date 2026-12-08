@@ -160,3 +160,5 @@ export interface RevisionResuelta {
   estado: "aprobada" | "rechazada";
   id_actividad: string | null;
 }
+
+export * from "./registration.js";

@@ -11,11 +11,43 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./apps/services/registration-service/docker/init-registration-db.sql:/docker-entrypoint-initdb.d/10-registration-db.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-minka} -d ${POSTGRES_DB:-minka}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-minka} -d ${POSTGRES_DB:-minka}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  registration-service:
+    profiles: ["services"]
+    build:
+      context: .
+      dockerfile: apps/services/registration-service/Dockerfile
+    environment:
+      PORT: 3011
+      REGISTRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-minka}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/minka_registration?schema=public
+      REGISTRATION_SERVICE_TOKEN: ${REGISTRATION_SERVICE_TOKEN:-}
+    ports:
+      - "127.0.0.1:3011:3011"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3011/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
 
 volumes:
   postgres-data:
