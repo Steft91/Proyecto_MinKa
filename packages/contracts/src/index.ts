@@ -102,6 +102,39 @@ export interface ActividadPublica extends ContenidoActividadPublicada {
   cupos_disponibles: number;
 }
 
+export interface ReprogramarActividad {
+  inicio_previsto: string;
+  fin_previsto: string;
+  motivo: string;
+}
+
+export interface SolicitudReasignacion {
+  id_reasignacion: string;
+  id_actividad: string;
+  titulo: string;
+  id_candidato: string;
+  estado: "pendiente" | "aceptada" | "rechazada" | "aplicada";
+  motivo: string;
+}
+
+export interface PanelReasignacion {
+  solicitud: SolicitudReasignacion | null;
+  candidatos: { id_usuario: string; nombre: string }[];
+  admite_solicitud: boolean;
+}
+
+export interface GestionActividad {
+  id_actividad: string;
+  id_propuesta: string;
+  titulo: string;
+  estado: "publicada" | "finalizada" | "cancelada";
+  motivo_cancelacion: string | null;
+  puede_reprogramar: boolean;
+  puede_administrar: boolean;
+  inicio_previsto: string;
+  fin_previsto: string;
+}
+
 export interface FiltrosCatalogo {
   category?: string;
   dateFrom?: string;
@@ -121,6 +154,28 @@ export interface PropuestaPropia extends PropuestaEvaluable {
   id_proponente: string;
   estado: EstadoPropuesta;
   creada_en: string;
+}
+
+export type AccionHistorialPropuesta =
+  | "propuesta_creada"
+  | "propuesta_editada"
+  | "evaluacion_aplicada"
+  | "evaluacion_derivada"
+  | "revision_administrativa";
+
+export interface EditarPropuesta {
+  version_propuesta: number;
+  cambios: Partial<CrearPropuesta>;
+}
+
+export interface EventoHistorialPropuesta {
+  id_evento: string;
+  accion: AccionHistorialPropuesta;
+  ocurrido_en: string;
+  version_propuesta: number | null;
+  estado_anterior: EstadoPropuesta | null;
+  estado_nuevo: EstadoPropuesta | null;
+  motivo: string | null;
 }
 
 /** Acuse del servicio de A. La aceptación del envío no equivale a aprobación. */

@@ -18,6 +18,7 @@ const file = join(dir, 'test-only.geojson');
 const previous = process.env.MINKA_NEIGHBORHOOD_GEOJSON;
 let app;
 let apiUrl: string;
+let adminId: string;
 const claims = new Map<string, { sub: string; email: string; email_verified: boolean }>();
 
 test.beforeAll(async () => {
@@ -72,6 +73,7 @@ test.beforeAll(async () => {
       },
     },
   });
+  adminId = admin.id_usuario;
   users.push(admin.id_usuario);
   people.push(admin.id_persona);
   const role = await prisma.rol.findUniqueOrThrow({ where: { nombre: 'administrador' } });
@@ -105,6 +107,7 @@ test.afterAll(async () => {
   });
   await prisma.revisionAdministrativa.deleteMany({ where: { id_propuesta: { in: ids } } });
   await prisma.evaluacionIa.deleteMany({ where: { id_propuesta: { in: ids } } });
+  await prisma.reasignacionActividad.deleteMany({ where: { actividad: { id_propuesta: { in: ids } } } });
   await prisma.actividad.deleteMany({ where: { id_propuesta: { in: ids } } });
   await prisma.solicitudEvaluacion.deleteMany({ where: { id_propuesta: { in: ids } } });
   await prisma.propuesta.deleteMany({ where: { id_propuesta: { in: ids } } });
@@ -163,6 +166,17 @@ test('crea en PostgreSQL, muestra estado pendiente y permite revisar la propuest
   ).toBeVisible();
   await expect(page.getByText('Pendiente de evaluación', { exact: true })).toBeVisible();
   await expect(page.getByText('2 ene 2027, 09:00', { exact: true })).toBeVisible();
+  const history = page.getByRole('region', { name: 'Historial de la propuesta' });
+  await expect(history.getByText('Propuesta presentada')).toBeVisible();
+  await expect(history.getByText('Versión 1')).toBeVisible();
+  await page.getByRole('link', { name: 'Editar propuesta' }).click();
+  await expect(page.getByLabel('Finalidad comunitaria', { exact: true })).toHaveValue('Reducir los residuos del barrio.');
+  await page.getByLabel('Finalidad comunitaria', { exact: true }).fill('Mejorar el reciclaje barrial.');
+  await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(page.getByRole('heading', { name: 'Cambios guardados' })).toBeVisible();
+  await page.getByRole('link', { name: 'Ver mi propuesta' }).click();
+  await expect(history.getByText('Propuesta editada')).toBeVisible();
+  await expect(history.getByText('Versión 2')).toBeVisible();
   await page.getByRole('link', { name: 'Mis propuestas', exact: true }).last().click();
   await expect(
     page.getByRole('link', { name: 'Consultar propuesta Jornada propuesta por los vecinos' }),
@@ -243,7 +257,9 @@ test('administración revisa, justifica y publica desde una pantalla móvil', as
   await page.screenshot({ path: testInfo.outputPath('revision-360.png'), fullPage: true });
   await page.getByRole('button', { name: 'Confirmar decisión' }).click();
   await expect(page.getByRole('heading', { name: 'Decisión registrada' })).toBeVisible();
-  await page.getByRole('link', { name: 'Ver actividad publicada' }).click();
+  const publishedLink = page.getByRole('link', { name: 'Ver actividad publicada' });
+  const publishedPath = await publishedLink.getAttribute('href');
+  await publishedLink.click();
   await expect(
     page.getByRole('heading', { name: 'Propuesta para revisión administrativa' }),
   ).toBeVisible();
@@ -261,6 +277,44 @@ test('administración revisa, justifica y publica desde una pantalla móvil', as
   await expect(notice).toBeVisible();
   await notice.getByRole('button', { name: 'Marcar como leída' }).click();
   await expect(notice.getByRole('button', { name: 'Marcar como leída' })).toHaveCount(0);
+  await page.goto(`/mis-propuestas/${proposal.id_propuesta}`);
+  const history = page.getByRole('region', { name: 'Historial de la propuesta' });
+  await expect(history.getByText('Decisión administrativa')).toBeVisible();
+  await expect(history.getByText('Actividad segura y coherente con el beneficio comunitario.')).toBeVisible();
+  await page.goto(`${publishedPath}/gestionar`);
+  await page.getByLabel('Nuevo inicio').fill('2027-01-05T09:00');
+  await page.getByLabel('Nueva finalización').fill('2027-01-05T11:00');
+  await page.getByLabel('Motivo de reprogramación').fill('Reubicar el horario del encuentro.');
+  await page.getByRole('button', { name: 'Enviar a evaluación' }).click();
+  await expect(page.getByText('Reprogramación enviada a evaluación.')).toBeVisible();
+  await prisma.usuario.update({ where: { id_usuario: users[0] }, data: { estado: 'suspendido' } });
+  try {
+    await page.unroute('**/api/**');
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url());
+      await route.fulfill({ response: await route.fetch({
+        url: apiUrl + url.pathname + url.search,
+        headers: { ...route.request().headers(), authorization: 'Bearer admin' },
+      }) });
+    });
+    await page.goto(`${publishedPath}/gestionar`);
+    await page.getByLabel('Nuevo organizador').selectOption(adminId);
+    await page.getByLabel('Motivo de reasignación').fill('El organizador anterior está suspendido.');
+    await page.getByRole('button', { name: 'Solicitar aceptación' }).click();
+    await expect(page.getByText('Estado de la solicitud: Pendiente de respuesta')).toBeVisible();
+    await page.getByRole('link', { name: 'Mis reasignaciones' }).click();
+    await page.getByRole('button', { name: 'Aceptar', exact: true }).click();
+    await expect(page.getByText('Estado: Aceptada')).toBeVisible();
+    await page.goto(`${publishedPath}/gestionar`);
+    await page.getByRole('button', { name: 'Aplicar reasignación' }).click();
+    await expect(page.getByText('Estado de la solicitud: Aplicada')).toBeVisible();
+    await page.getByLabel('Motivo de cancelación').fill('El lugar dejó de estar disponible.');
+    await page.getByLabel('Confirmo la cancelación').check();
+    await page.getByRole('button', { name: 'Cancelar actividad' }).click();
+    await expect(page.getByText('Actividad cancelada.', { exact: true })).toBeVisible();
+  } finally {
+    await prisma.usuario.update({ where: { id_usuario: users[0] }, data: { estado: 'activo' } });
+  }
 });
 
 test('un ciudadano no accede a la revisión administrativa', async ({ page }) => {

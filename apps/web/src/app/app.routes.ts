@@ -15,6 +15,11 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'mis-reasignaciones',
+    loadComponent: () => import('./features/activity-changes/reassignment-requests.component')
+      .then((m) => m.ReassignmentRequestsComponent),
+  },
+  {
     path: 'notificaciones',
     loadComponent: () =>
       import('./features/notifications/notifications-list.component').then(
@@ -27,6 +32,11 @@ export const routes: Routes = [
       import('./features/catalog/activity-catalog.component').then(
         (m) => m.ActivityCatalogComponent,
       ),
+  },
+  {
+    path: 'actividades/:id/gestionar',
+    loadComponent: () =>
+      import('./features/activity-changes/activity-changes.component').then((m) => m.ActivityChangesComponent),
   },
   {
     path: 'actividades/:id',
@@ -42,6 +52,11 @@ export const routes: Routes = [
     path: 'mis-propuestas',
     loadComponent: () =>
       import('./features/proposals/my-proposals.component').then((m) => m.MyProposalsComponent),
+  },
+  {
+    path: 'mis-propuestas/:id/editar',
+    loadComponent: () =>
+      import('./features/proposals/proposal-form.component').then((m) => m.ProposalFormComponent),
   },
   {
     path: 'mis-propuestas/:id',

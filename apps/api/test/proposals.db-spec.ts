@@ -16,6 +16,7 @@ import { EvaluationGateway } from '../src/modules/proposals/evaluation.gateway.j
 import { ProposalsService } from '../src/modules/proposals/proposals.service.js';
 import { AuditService } from '../src/modules/audit/audit.service.js';
 import { AdminReviewModule } from '../src/modules/admin-review/admin-review.module.js';
+import { ActivityLifecycleModule } from '../src/modules/activity-lifecycle/activity-lifecycle.module.js';
 import { CatalogModule } from '../src/modules/catalog/catalog.module.js';
 import { EvaluationResultsModule } from '../src/modules/evaluation-results/evaluation-results.module.js';
 import { EvaluationResultsService } from '../src/modules/evaluation-results/evaluation-results.service.js';
@@ -94,7 +95,7 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     process.env.MINKA_NEIGHBORHOOD_GEOJSON = geometryPath;
     delete process.env.MINKA_EVALUATION_URL;
     delete process.env.MINKA_EVALUATION_TOKEN;
-    for (const name of ['owner', 'other']) {
+    for (const name of ['owner', 'other', 'outsider']) {
       const usuario = await prisma.usuario.create({
         data: {
           google_subject: `prueba-${randomUUID()}`,
@@ -130,6 +131,7 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
         ProposalsModule,
         AdminReviewModule,
         CatalogModule,
+        ActivityLifecycleModule,
         EvaluationResultsModule,
       ],
     })
@@ -255,6 +257,9 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     await prisma.evaluacionIa.deleteMany({
       where: { id_propuesta: { in: ids } },
     });
+    await prisma.reasignacionActividad.deleteMany({
+      where: { actividad: { id_propuesta: { in: ids } } },
+    });
     await prisma.actividad.deleteMany({ where: { id_propuesta: { in: ids } } });
     await prisma.solicitudEvaluacion.deleteMany({
       where: { id_propuesta: { in: ids } },
@@ -291,6 +296,9 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     });
     await prisma.evaluacionIa.deleteMany({
       where: { id_propuesta: { in: ids } },
+    });
+    await prisma.reasignacionActividad.deleteMany({
+      where: { actividad: { id_propuesta: { in: ids } } },
     });
     await prisma.actividad.deleteMany({ where: { id_propuesta: { in: ids } } });
     await prisma.solicitudEvaluacion.deleteMany({
@@ -695,6 +703,196 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     } finally {
       gemini.mockRestore();
     }
+  });
+
+  it('registra una corrección de formato y encola solo los cambios de contenido', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    const update = (cambios: object, user = 'owner', version = 1) =>
+      request(app.getHttpServer()).patch(`/api/v1/proposals/${id}`)
+        .set('x-test-user', user).send({ version_propuesta: version, cambios });
+    await update({ titulo: 'Propuesta ajena' }, 'other').expect(403);
+    await update({ estado: 'aprobada' }).expect(400);
+    await update({ titulo: 'Reciclaje  de prueba' }).expect(200)
+      .expect(({ body }) => expect(body.version_actual).toBe(1));
+    expect(await prisma.solicitudEvaluacion.count({ where: { id_propuesta: id } })).toBe(1);
+    await update({ finalidad_comunitaria: 'Organizar la separación de residuos.' }).expect(200)
+      .expect(({ body }) => expect(body).toMatchObject({ version_actual: 2, estado: 'pendiente_evaluacion' }));
+    await callback(outcome(id)).expect(409);
+    await update({ longitud_lugar: -78.42 }, 'owner', 2).expect(422);
+    await update({ titulo: 'Versión obsoleta' }).expect(409);
+    expect(await prisma.solicitudEvaluacion.count({ where: { id_propuesta: id } })).toBe(2);
+    const history = await request(app.getHttpServer()).get(`/api/v1/proposals/${id}/history`)
+      .set('x-test-user', 'owner').expect(200);
+    expect(history.body.filter((entry: { accion: string }) => entry.accion === 'propuesta_editada'))
+      .toMatchObject([{ version_propuesta: 1 }, { version_propuesta: 2 }]);
+  });
+
+  it('reasigna solo con aceptación expresa y mantiene la actividad y sus inscritos', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    await callback(outcome(id)).expect(201);
+    const activity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } });
+    const registration = await prisma.inscripcion.create({
+      data: { id_usuario: usuarios[1], id_actividad: activity.id_actividad },
+    });
+    const path = `/api/v1/admin/activities/${activity.id_actividad}/reassign`;
+    const propose = (user: string, candidate: string) => request(app.getHttpServer()).post(path)
+      .set('x-test-user', user).send({ id_candidato: candidate, motivo: 'El organizador está suspendido.' });
+    const candidate = usuarios[2];
+    try {
+      await propose('admin', candidate).expect(409);
+      await prisma.usuario.update({ where: { id_usuario: usuarios[0] }, data: { estado: 'suspendido' } });
+      await propose('outsider', candidate).expect(403);
+      await prisma.usuario.update({ where: { id_usuario: candidate }, data: { estrellas: 2.5 } });
+      await propose('admin', candidate).expect(403);
+      await prisma.usuario.update({ where: { id_usuario: candidate }, data: { estrellas: 5 } });
+      const first = await propose('admin', candidate).expect(201);
+      const responsePath = (requestId: string) => `/api/v1/reassignments/${requestId}/respond`;
+      const respond = (id: string, user: string, decision: string) => request(app.getHttpServer())
+        .post(responsePath(id)).set('x-test-user', user).send({ decision });
+      await respond(first.body.id_reasignacion, 'outsider', 'rechazar').expect(201);
+      const created = await propose('admin', candidate).expect(201);
+      const requestId: string = created.body.id_reasignacion;
+      expect(created.body.estado).toBe('pendiente');
+      const apply = () => request(app.getHttpServer())
+        .post(`/api/v1/admin/reassignments/${requestId}/execute`).set('x-test-user', 'admin');
+      await apply().expect(409);
+      await respond(requestId, 'admin', 'aceptar').expect(403);
+      await respond(requestId, 'outsider', 'aceptar').expect(201);
+      expect(await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } })).toEqual(activity);
+      const results = await Promise.all([apply(), apply()]);
+      expect(results.map((item) => item.status)).toEqual([201, 201]);
+      expect(await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } }))
+        .toEqual({ ...activity, id_organizador_actual: candidate });
+      expect(await prisma.inscripcion.findUniqueOrThrow({ where: { id_inscripcion: registration.id_inscripcion } }))
+        .toEqual(registration);
+      expect(await prisma.registroAuditoria.count({
+        where: { identificador_afectado: activity.id_actividad, accion: 'reasignacion_aplicada' },
+      })).toBe(1);
+    } finally {
+      await prisma.inscripcion.delete({ where: { id_inscripcion: registration.id_inscripcion } });
+    }
+  });
+
+  it('crea una reprogramación vinculada sin mover inscritos ni cambiar el horario original', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    await callback(outcome(id)).expect(201);
+    const original = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } });
+    const registration = await prisma.inscripcion.create({
+      data: { id_usuario: usuarios[1], id_actividad: original.id_actividad },
+    });
+    const key = randomUUID();
+    const requestReschedule = (user = 'owner', suppliedKey = key) =>
+      request(app.getHttpServer()).post(`/api/v1/activities/${original.id_actividad}/reschedule`)
+        .set('x-test-user', user).set('Idempotency-Key', suppliedKey).send({
+          inicio_previsto: new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 16) + ':00.000Z',
+          fin_previsto: new Date(Date.now() + 12 * 86400000).toISOString().slice(0, 16) + ':00.000Z',
+          motivo: 'El nuevo horario permite más participación.',
+        });
+    try {
+      await requestReschedule('outsider').expect(403);
+      const created = await requestReschedule().expect(201);
+      const linkedId: string = created.body.id_propuesta;
+      expect(created.body.estado).toBe('pendiente_evaluacion');
+      await requestReschedule().expect(201)
+        .expect(({ body }) => expect(body.id_propuesta).toBe(linkedId));
+      await requestReschedule('owner', randomUUID()).expect(409);
+      expect(await prisma.propuesta.findUniqueOrThrow({ where: { id_propuesta: linkedId } }))
+        .toMatchObject({ id_propuesta_origen: id });
+      await callback(outcome(linkedId)).expect(201);
+      const newActivity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: linkedId } });
+      expect(await prisma.inscripcion.count({ where: { id_actividad: newActivity.id_actividad } })).toBe(0);
+      expect(await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } })).toEqual(original);
+      expect(await prisma.inscripcion.findUniqueOrThrow({
+        where: { id_inscripcion: registration.id_inscripcion },
+      })).toEqual(registration);
+    } finally {
+      await prisma.inscripcion.delete({ where: { id_inscripcion: registration.id_inscripcion } });
+    }
+  });
+
+  it('cancela con motivo, preserva inscripciones y notifica una sola vez sin penalización', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    await callback(outcome(id)).expect(201);
+    const activity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } });
+    const registration = await prisma.inscripcion.create({
+      data: { id_usuario: usuarios[1], id_actividad: activity.id_actividad, estado: 'pendiente_suspension' },
+    });
+    const cancel = (user: string, motivo: string) =>
+      request(app.getHttpServer()).post(`/api/v1/activities/${activity.id_actividad}/cancel`)
+        .set('x-test-user', user).send({ motivo });
+    const reason = 'El lugar dejó de estar disponible.';
+    try {
+      await cancel('outsider', reason).expect(403);
+      await cancel('owner', '   ').expect(400);
+      const results = await Promise.all([cancel('owner', reason), cancel('admin', reason)]);
+      expect(results.map(({ status }) => status)).toEqual([201, 201]);
+      await request(app.getHttpServer()).get(`/api/v1/activities/${activity.id_actividad}`).expect(404);
+      expect(await prisma.inscripcion.findUniqueOrThrow({
+        where: { id_inscripcion: registration.id_inscripcion },
+      })).toMatchObject({ estado: 'cancelada_actividad', motivo_cancelacion: reason, penalizacion_cancelacion_aplicada: false });
+      expect(await prisma.eventoNotificacion.count({
+        where: { evento_clave: `actividad:${activity.id_actividad}:cancelada:${usuarios[1]}` },
+      })).toBe(1);
+      expect(await prisma.registroAuditoria.count({
+        where: { identificador_afectado: activity.id_actividad, accion: 'actividad_cancelada' },
+      })).toBe(1);
+    } finally {
+      await prisma.inscripcion.delete({ where: { id_inscripcion: registration.id_inscripcion } });
+    }
+  });
+
+  it('protege el horario publicado y sus inscripciones de una edición directa', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    await callback(outcome(id)).expect(201);
+    const activity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } });
+    const registration = await prisma.inscripcion.create({
+      data: { id_usuario: usuarios[1], id_actividad: activity.id_actividad },
+    });
+    try {
+      await request(app.getHttpServer()).patch(`/api/v1/proposals/${id}`)
+        .set('x-test-user', 'owner')
+        .send({ version_propuesta: 1, cambios: { inicio_previsto: new Date(Date.now() + 86400000).toISOString() } })
+        .expect(409);
+      expect(await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } })).toEqual(activity);
+      expect(await prisma.inscripcion.findUniqueOrThrow({
+        where: { id_inscripcion: registration.id_inscripcion },
+      })).toEqual(registration);
+    } finally {
+      await prisma.inscripcion.delete({ where: { id_inscripcion: registration.id_inscripcion } });
+    }
+  });
+
+  it('muestra al autor un historial ordenado y conserva la versión de registros anteriores', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    const evaluation = { ...outcome(id), resultado: 'requiere_revision' };
+    await callback(evaluation).expect(201);
+    const motivo = 'Cambiar la ubicación del encuentro.';
+    await revisar(id, { decision: 'rechazar', motivo, version_propuesta: 1 }).expect(201);
+    await prisma.$executeRaw`UPDATE registro_auditoria SET metadatos_json = NULL
+      WHERE entidad_afectada = 'propuesta' AND identificador_afectado = ${id}::uuid
+      AND accion IN ('propuesta_creada', 'evaluacion_aplicada')`;
+
+    const path = `/api/v1/proposals/${id}/history`;
+    const get = () => request(app.getHttpServer()).get(path);
+    await get().expect(401);
+    await get().set('x-test-user', 'admin').expect(403);
+    await get().set('x-test-user', 'other').expect(403);
+    const response = await get().set('x-test-user', 'owner').expect(200);
+    expect(response.body).toMatchObject([
+      { accion: 'propuesta_creada', version_propuesta: 1, estado_nuevo: 'pendiente_evaluacion' },
+      { accion: 'evaluacion_aplicada', version_propuesta: 1, estado_nuevo: 'en_revision' },
+      { accion: 'revision_administrativa', version_propuesta: 1, estado_nuevo: 'rechazada', motivo },
+    ]);
+    expect(Object.keys(response.body[0]).sort()).toEqual([
+      'accion', 'estado_anterior', 'estado_nuevo', 'id_evento', 'motivo',
+      'ocurrido_en', 'version_propuesta',
+    ]);
   });
 
   it('aplica una evaluación favorable, publica, audita y genera un único aviso', async () => {

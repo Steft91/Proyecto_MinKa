@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import type { CrearPropuesta, ElegibilidadPropuesta, PropuestaPropia } from '@minka/contracts';
+import type { CrearPropuesta, EditarPropuesta, ElegibilidadPropuesta, EventoHistorialPropuesta, PropuestaPropia } from '@minka/contracts';
 
 @Injectable({ providedIn: 'root' })
 export class ProposalsApiService {
@@ -13,6 +13,14 @@ export class ProposalsApiService {
   }
   detail(id: string) {
     return this.http.get<PropuestaPropia>(`/api/v1/proposals/${encodeURIComponent(id)}`);
+  }
+  history(id: string) {
+    return this.http.get<EventoHistorialPropuesta[]>(
+      `/api/v1/proposals/${encodeURIComponent(id)}/history`,
+    );
+  }
+  update(id: string, body: EditarPropuesta) {
+    return this.http.patch<PropuestaPropia>(`/api/v1/proposals/${encodeURIComponent(id)}`, body);
   }
   create(body: CrearPropuesta, key: string) {
     return this.http.post<PropuestaPropia>('/api/v1/proposals', body, {

@@ -319,6 +319,7 @@ model Actividad {
   propuesta               Propuesta       @relation(fields: [id_propuesta], references: [id_propuesta], onDelete: Restrict)
   organizador_actual      Usuario         @relation(fields: [id_organizador_actual], references: [id_usuario], onDelete: Restrict)
   inscripciones           Inscripcion[]
+  reasignaciones          ReasignacionActividad[]
 
   @@index([id_organizador_actual])
   @@map("actividad")
@@ -341,4 +342,31 @@ model Inscripcion {
   @@unique([id_usuario, id_actividad])
   @@index([id_actividad, estado])
   @@map("inscripcion")
+}
+
+model ReasignacionActividad {
+  id_reasignacion       String    @id @default(uuid()) @db.Uuid
+  id_actividad          String    @db.Uuid
+  id_organizador_previo String    @db.Uuid
+  id_candidato          String    @db.Uuid
+  id_solicitante        String    @db.Uuid
+  estado                EstadoReasignacion @default(pendiente)
+  motivo                String    @db.VarChar(255)
+  creada_en             DateTime  @default(now()) @db.Timestamptz(3)
+  respondida_en         DateTime? @db.Timestamptz(3)
+  aplicada_en           DateTime? @db.Timestamptz(3)
+  actividad             Actividad @relation(fields: [id_actividad], references: [id_actividad], onDelete: Restrict)
+
+  @@index([id_actividad, creada_en])
+  @@index([id_candidato, creada_en])
+  @@map("reasignacion_actividad")
+}
+
+enum EstadoReasignacion {
+  pendiente
+  aceptada
+  rechazada
+  aplicada
+
+  @@map("estado_reasignacion")
 }

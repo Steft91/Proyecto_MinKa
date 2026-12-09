@@ -12,6 +12,7 @@ export interface AuditEvent {
   estado_anterior?: string;
   estado_nuevo?: string;
   motivo?: string;
+  metadatos_json?: Prisma.InputJsonObject;
   evento_clave: string;
 }
 

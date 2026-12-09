@@ -7,8 +7,10 @@ import {
   Min,
   IsNumber,
   IsInt,
+  IsObject,
   ValidateBy,
 } from 'class-validator';
+import type { CrearPropuesta, EditarPropuesta } from '@minka/contracts';
 import { PublishedContentDto } from '../catalog/catalog.dto.js';
 
 const coordinatePrecision = {
@@ -69,4 +71,13 @@ export class CreateProposalDto extends PublishedContentDto {
     typeof value === 'string' ? value.trim() : value,
   )
   declare direccion_lugar: string;
+}
+
+export class UpdateProposalDto implements EditarPropuesta {
+  @IsInt()
+  @Min(1)
+  version_propuesta!: number;
+
+  @IsObject()
+  cambios!: Partial<CrearPropuesta>;
 }
