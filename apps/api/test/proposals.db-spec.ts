@@ -697,6 +697,34 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     }
   });
 
+  it('muestra al autor un historial ordenado y conserva la versión de registros anteriores', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    const evaluation = { ...outcome(id), resultado: 'requiere_revision' };
+    await callback(evaluation).expect(201);
+    const motivo = 'Cambiar la ubicación del encuentro.';
+    await revisar(id, { decision: 'rechazar', motivo, version_propuesta: 1 }).expect(201);
+    await prisma.$executeRaw`UPDATE registro_auditoria SET metadatos_json = NULL
+      WHERE entidad_afectada = 'propuesta' AND identificador_afectado = ${id}::uuid
+      AND accion IN ('propuesta_creada', 'evaluacion_aplicada')`;
+
+    const path = `/api/v1/proposals/${id}/history`;
+    const get = () => request(app.getHttpServer()).get(path);
+    await get().expect(401);
+    await get().set('x-test-user', 'admin').expect(403);
+    await get().set('x-test-user', 'other').expect(403);
+    const response = await get().set('x-test-user', 'owner').expect(200);
+    expect(response.body).toMatchObject([
+      { accion: 'propuesta_creada', version_propuesta: 1, estado_nuevo: 'pendiente_evaluacion' },
+      { accion: 'evaluacion_aplicada', version_propuesta: 1, estado_nuevo: 'en_revision' },
+      { accion: 'revision_administrativa', version_propuesta: 1, estado_nuevo: 'rechazada', motivo },
+    ]);
+    expect(Object.keys(response.body[0]).sort()).toEqual([
+      'accion', 'estado_anterior', 'estado_nuevo', 'id_evento', 'motivo',
+      'ocurrido_en', 'version_propuesta',
+    ]);
+  });
+
   it('aplica una evaluación favorable, publica, audita y genera un único aviso', async () => {
     const { body } = await crear().expect(201);
     const key = randomUUID();

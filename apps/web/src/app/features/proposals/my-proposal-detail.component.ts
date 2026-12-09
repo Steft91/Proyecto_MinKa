@@ -3,14 +3,33 @@ import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { catchError, map, of, startWith, switchMap } from 'rxjs';
-import type { PropuestaPropia } from '@minka/contracts';
+import { catchError, map, of, startWith, Subject, switchMap } from 'rxjs';
+import type { AccionHistorialPropuesta, EventoHistorialPropuesta, PropuestaPropia } from '@minka/contracts';
 import { ProposalsApiService } from './proposals-api.service';
 import { ESTADOS_PROPUESTA } from './my-proposals.component';
+
+const ACCIONES: Record<AccionHistorialPropuesta, string> = {
+  propuesta_creada: 'Propuesta presentada',
+  evaluacion_aplicada: 'Evaluación registrada',
+  evaluacion_derivada: 'Enviada a revisión',
+  revision_administrativa: 'Decisión administrativa',
+};
+
+interface HistoryState {
+  loading: boolean;
+  entries: EventoHistorialPropuesta[];
+  error: boolean;
+}
 
 @Component({
   selector: 'app-my-proposal-detail',
   imports: [DatePipe, RouterLink],
+  styles: `
+    .proposal-history { margin-top: 1.5rem; overflow-wrap: anywhere; }
+    .proposal-history ol { padding-inline-start: 1.25rem; }
+    .proposal-history li + li { margin-top: 1rem; }
+    .proposal-history li p { margin: 0.25rem 0 0; }
+  `,
   template: `
     <section class="proposal-page">
       <a class="back-link" routerLink="/mis-propuestas">← Mis propuestas</a>
@@ -58,6 +77,41 @@ import { ESTADOS_PROPUESTA } from './my-proposals.component';
               <p class="timezone-note">Horarios de Ecuador continental (UTC−5).</p>
             </aside>
           </div>
+          <section class="detail-description proposal-history" aria-labelledby="proposal-history-title">
+            <h2 id="proposal-history-title">Historial de la propuesta</h2>
+            @if (history(); as timeline) {
+              @if (timeline.loading) {
+                <p role="status">Cargando historial…</p>
+              } @else if (timeline.error) {
+                <p role="alert">No pudimos cargar el historial.</p>
+                <button class="button-text" type="button" (click)="reloadHistory()">Reintentar historial</button>
+              } @else if (timeline.entries.length === 0) {
+                <p>Aún no hay cambios registrados.</p>
+              } @else {
+                <ol>
+                  @for (entry of timeline.entries; track entry.id_evento) {
+                    <li>
+                      <strong>{{ actions[entry.accion] }}</strong>
+                      @if (entry.version_propuesta; as version) {
+                        <span> · Versión {{ version }}</span>
+                      }
+                      <p>
+                        <time [attr.datetime]="entry.ocurrido_en">
+                          {{ entry.ocurrido_en | date: 'd MMM y, HH:mm' : '-0500' }}
+                        </time>
+                        @if (entry.estado_nuevo; as next) {
+                          <span> · {{ labels[next] }}</span>
+                        }
+                      </p>
+                      @if (entry.motivo; as reason) {
+                        <p>{{ reason }}</p>
+                      }
+                    </li>
+                  }
+                </ol>
+              }
+            }
+          </section>
         }
       }
     </section>
@@ -65,9 +119,34 @@ import { ESTADOS_PROPUESTA } from './my-proposals.component';
 })
 export class MyProposalDetailComponent {
   private readonly api = inject(ProposalsApiService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly refreshHistory = new Subject<void>();
   readonly labels = ESTADOS_PROPUESTA;
+  readonly actions = ACCIONES;
+
+  readonly history = toSignal(
+    this.route.paramMap.pipe(
+      switchMap((params) =>
+        this.refreshHistory.pipe(
+          startWith(undefined),
+          switchMap(() => {
+            const initial: HistoryState = { loading: true, entries: [], error: false };
+            return this.api.history(params.get('id') ?? '').pipe(
+              map((entries) => ({ ...initial, loading: false, entries })),
+              catchError(() => of({ ...initial, loading: false, error: true })),
+              startWith(initial),
+            );
+          }),
+        ),
+      ),
+    ),
+  );
+
+  reloadHistory(): void {
+    this.refreshHistory.next();
+  }
   readonly state = toSignal(
-    inject(ActivatedRoute).paramMap.pipe(
+    this.route.paramMap.pipe(
       switchMap((params) => {
         const initial: { loading: boolean; proposal: PropuestaPropia | null; error: string } = {
           loading: true,

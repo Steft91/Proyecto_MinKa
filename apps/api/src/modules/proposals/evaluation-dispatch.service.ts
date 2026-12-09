@@ -121,6 +121,7 @@ export class EvaluationDispatchService
                 entidad_afectada: 'propuesta',
                 identificador_afectado: solicitud.id_propuesta,
                 accion: 'evaluacion_derivada',
+                metadatos_json: { version_propuesta: solicitud.version_propuesta },
                 estado_anterior: 'pendiente_evaluacion',
                 estado_nuevo: 'en_revision',
                 motivo:

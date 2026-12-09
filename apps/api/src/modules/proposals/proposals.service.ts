@@ -10,13 +10,16 @@ import {
 import { plainToInstance } from 'class-transformer';
 import { isUUID, validateSync } from 'class-validator';
 import type {
+  AccionHistorialPropuesta,
   CrearPropuesta,
   ElegibilidadPropuesta,
+  EventoHistorialPropuesta,
   PropuestaEvaluable,
   PropuestaPropia,
   SesionActual,
 } from '@minka/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { EstadoPropuesta } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AccessControlService } from '../access-control/access-control.service.js';
 import { CreateProposalDto } from './create-proposal.dto.js';
@@ -24,6 +27,23 @@ import { NeighborhoodService } from './neighborhood.service.js';
 import { AuditService } from '../audit/audit.service.js';
 
 type ProposalRow = Prisma.PropuestaGetPayload<{ include: { categoria: true } }>;
+
+const historyActions: AccionHistorialPropuesta[] = [
+  'propuesta_creada',
+  'evaluacion_aplicada',
+  'evaluacion_derivada',
+  'revision_administrativa',
+];
+
+function historyState(value: string | null): EstadoPropuesta | null {
+  return Object.values(EstadoPropuesta).find((state) => state === value) ?? null;
+}
+
+function recordedVersion(metadata: Prisma.JsonValue): number | null {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  const version = metadata.version_propuesta;
+  return typeof version === 'number' && Number.isSafeInteger(version) && version > 0 ? version : null;
+}
 
 @Injectable()
 export class ProposalsService {
@@ -152,6 +172,7 @@ export class ProposalsService {
           entidad_afectada: 'propuesta',
           identificador_afectado: propuesta.id_propuesta,
           accion: 'propuesta_creada',
+          metadatos_json: { version_propuesta: propuesta.version_actual },
           estado_nuevo: 'pendiente_evaluacion',
           evento_clave: `propuesta:${propuesta.id_propuesta}:v1:creada`,
         },
@@ -207,6 +228,64 @@ export class ProposalsService {
         mensaje: 'Solo puedes consultar tus propias propuestas.',
       });
     return this.toOwnProposal(row);
+  }
+
+  async getHistory(
+    sesion: SesionActual | undefined,
+    id: string,
+  ): Promise<EventoHistorialPropuesta[]> {
+    await this.getByIdAuthorized(sesion, id);
+    const entries = await this.prisma.client.registroAuditoria.findMany({
+      where: {
+        entidad_afectada: 'propuesta',
+        identificador_afectado: id,
+        accion: { in: historyActions },
+      },
+      orderBy: [{ ocurrido_en: 'asc' }, { id_auditoria: 'asc' }],
+      select: {
+        id_auditoria: true,
+        accion: true,
+        ocurrido_en: true,
+        estado_anterior: true,
+        estado_nuevo: true,
+        motivo: true,
+        metadatos_json: true,
+        evento_clave: true,
+      },
+    });
+    const legacyEvaluations = entries.flatMap((entry) => {
+      if (entry.accion !== 'evaluacion_aplicada' || recordedVersion(entry.metadatos_json)) return [];
+      const [type, evaluationId, action] = entry.evento_clave?.split(':') ?? [];
+      return type === 'evaluacion' && action === 'aplicada' && isUUID(evaluationId)
+        ? [evaluationId]
+        : [];
+    });
+    const evaluations = legacyEvaluations.length
+      ? await this.prisma.client.evaluacionIa.findMany({
+          where: { id_propuesta: id, id_evaluacion: { in: legacyEvaluations } },
+          select: { id_evaluacion: true, version_propuesta: true },
+        })
+      : [];
+    const versions = new Map(
+      evaluations.map((evaluation) => [evaluation.id_evaluacion, evaluation.version_propuesta]),
+    );
+
+    return entries.map((entry) => {
+      const [entity, entityId, version] = entry.evento_clave?.split(':') ?? [];
+      const legacyVersion =
+        entity === 'propuesta' && entityId === id && /^v[1-9]\d*$/.test(version ?? '')
+          ? Number(version.slice(1))
+          : versions.get(entityId) ?? null;
+      return {
+        id_evento: entry.id_auditoria,
+        accion: entry.accion as AccionHistorialPropuesta,
+        ocurrido_en: entry.ocurrido_en.toISOString(),
+        version_propuesta: recordedVersion(entry.metadatos_json) ?? legacyVersion,
+        estado_anterior: historyState(entry.estado_anterior),
+        estado_nuevo: historyState(entry.estado_nuevo),
+        motivo: entry.motivo,
+      };
+    });
   }
 
   async submitForEvaluation(

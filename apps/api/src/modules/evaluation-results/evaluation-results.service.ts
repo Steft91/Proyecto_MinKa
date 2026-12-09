@@ -165,6 +165,7 @@ export class EvaluationResultsService {
           entidad_afectada: 'propuesta',
           identificador_afectado: row.id_propuesta,
           accion: 'evaluacion_aplicada',
+          metadatos_json: { version_propuesta: row.version_actual },
           estado_anterior: row.estado,
           estado_nuevo: estado,
           motivo,

@@ -30,6 +30,14 @@ export class ProposalsController {
     return this.proposals.getMine(req.sesion);
   }
 
+  @Get(':id/history')
+  history(
+    @Req() req: SessionRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.proposals.getHistory(req.sesion, id);
+  }
+
   @Get(':id')
   detail(
     @Req() req: SessionRequest,

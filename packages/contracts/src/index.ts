@@ -123,6 +123,22 @@ export interface PropuestaPropia extends PropuestaEvaluable {
   creada_en: string;
 }
 
+export type AccionHistorialPropuesta =
+  | "propuesta_creada"
+  | "evaluacion_aplicada"
+  | "evaluacion_derivada"
+  | "revision_administrativa";
+
+export interface EventoHistorialPropuesta {
+  id_evento: string;
+  accion: AccionHistorialPropuesta;
+  ocurrido_en: string;
+  version_propuesta: number | null;
+  estado_anterior: EstadoPropuesta | null;
+  estado_nuevo: EstadoPropuesta | null;
+  motivo: string | null;
+}
+
 /** Acuse del servicio de A. La aceptación del envío no equivale a aprobación. */
 export interface EvaluacionAceptada {
   id_propuesta: string;

@@ -208,6 +208,7 @@ export class AdminReviewService {
           entidad_afectada: 'propuesta',
           identificador_afectado: id,
           accion: 'revision_administrativa',
+          metadatos_json: { version_propuesta: row.version_actual },
           estado_anterior: 'en_revision',
           estado_nuevo: decision,
           motivo: input.motivo,

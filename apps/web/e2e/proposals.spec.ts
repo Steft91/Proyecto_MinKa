@@ -163,6 +163,9 @@ test('crea en PostgreSQL, muestra estado pendiente y permite revisar la propuest
   ).toBeVisible();
   await expect(page.getByText('Pendiente de evaluación', { exact: true })).toBeVisible();
   await expect(page.getByText('2 ene 2027, 09:00', { exact: true })).toBeVisible();
+  const history = page.getByRole('region', { name: 'Historial de la propuesta' });
+  await expect(history.getByText('Propuesta presentada')).toBeVisible();
+  await expect(history.getByText('Versión 1')).toBeVisible();
   await page.getByRole('link', { name: 'Mis propuestas', exact: true }).last().click();
   await expect(
     page.getByRole('link', { name: 'Consultar propuesta Jornada propuesta por los vecinos' }),
@@ -261,6 +264,10 @@ test('administración revisa, justifica y publica desde una pantalla móvil', as
   await expect(notice).toBeVisible();
   await notice.getByRole('button', { name: 'Marcar como leída' }).click();
   await expect(notice.getByRole('button', { name: 'Marcar como leída' })).toHaveCount(0);
+  await page.goto(`/mis-propuestas/${proposal.id_propuesta}`);
+  const history = page.getByRole('region', { name: 'Historial de la propuesta' });
+  await expect(history.getByText('Decisión administrativa')).toBeVisible();
+  await expect(history.getByText('Actividad segura y coherente con el beneficio comunitario.')).toBeVisible();
 });
 
 test('un ciudadano no accede a la revisión administrativa', async ({ page }) => {
