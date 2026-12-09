@@ -1,14 +1,42 @@
 import { BadRequestException } from "@nestjs/common";
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsInt,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsUUID,
   IsString,
   Max,
   MaxLength,
   Min,
+  ValidateNested,
   isUUID,
 } from "class-validator";
+
+import { Type } from "class-transformer";
+
+class ActivityCancellationProjectionDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  motivo!: string;
+
+  @IsDateString({ strict: true })
+  ocurrida_en!: string;
+}
+
+export class ActivityCapacityQueryDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(100)
+  @IsUUID("4", { each: true })
+  actividades!: string[];
+}
 
 export class ActivityCapacityProjectionDto {
   @IsString()
@@ -20,7 +48,7 @@ export class ActivityCapacityProjectionDto {
 
   @IsInt()
   @Min(1)
-  @Max(10000)
+  @Max(2147483647)
   cupo_maximo!: number;
 
   @IsBoolean()
@@ -29,6 +57,12 @@ export class ActivityCapacityProjectionDto {
   @IsInt()
   @Min(1)
   version!: number;
+
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ActivityCancellationProjectionDto)
+  cancelacion?: ActivityCancellationProjectionDto;
 }
 
 export class UserEligibilityProjectionDto {

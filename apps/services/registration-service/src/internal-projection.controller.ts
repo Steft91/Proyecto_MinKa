@@ -1,6 +1,7 @@
-import { Body, Controller, Param, Put, UseGuards } from "@nestjs/common";
+import { Body, Controller, Param, Post, Put, UseGuards } from "@nestjs/common";
 import {
   ActivityCapacityProjectionDto,
+  ActivityCapacityQueryDto,
   UserEligibilityProjectionDto,
   assertUuid,
 } from "./dto/projection.dto.js";
@@ -11,6 +12,11 @@ import { RegistrationService } from "./registration.service.js";
 @UseGuards(InternalRequestGuard)
 export class InternalProjectionController {
   constructor(private readonly registrations: RegistrationService) {}
+
+  @Post("activities/capacity/query")
+  getAvailability(@Body() input: ActivityCapacityQueryDto) {
+    return this.registrations.getAvailability(input.actividades);
+  }
 
   @Put("activities/:id/capacity")
   upsertActivity(

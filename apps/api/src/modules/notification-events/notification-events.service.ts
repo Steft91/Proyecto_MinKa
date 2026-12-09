@@ -71,8 +71,11 @@ export class NotificationEventsService
   }
 
   async dispatchOne(): Promise<boolean> {
-    const url = process.env.MINKA_NOTIFICATIONS_URL;
-    const secret = process.env.MINKA_NOTIFICATIONS_TOKEN;
+    const service = process.env.NOTIFICATIONS_SERVICE_URL?.trim();
+    const url = service
+      ? `${service.replace(/\/+$/, '')}/notifications`
+      : process.env.MINKA_NOTIFICATIONS_URL;
+    const secret = service ? process.env.NOTIFICATIONS_SERVICE_TOKEN : process.env.MINKA_NOTIFICATIONS_TOKEN;
     if (!url || !secret) return false;
     const token = randomUUID();
     const event = await this.prisma.client.$transaction(async (tx) => {
@@ -94,6 +97,25 @@ export class NotificationEventsService
     });
     if (!event) return false;
     try {
+      const payload = event.payload_json;
+      const recipient = service ? await this.prisma.client.usuario.findUnique({
+        where: { id_usuario: event.id_destinatario },
+        select: { correo: true },
+      }) : null;
+      if (service && (!recipient || !payload || typeof payload !== 'object' || Array.isArray(payload) ||
+          typeof payload.titulo !== 'string' || typeof payload.mensaje !== 'string')) {
+        throw new Error('Aviso sin destinatario o contenido válido');
+      }
+      const body = service && recipient && payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? {
+            evento_clave: event.evento_clave,
+            id_destinatario: event.id_destinatario,
+            destinatario_correo: recipient.correo,
+            titulo: payload.titulo,
+            mensaje: payload.mensaje,
+            payload,
+          }
+        : payload;
       const response = await fetch(url, {
         method: 'POST',
         headers: {
@@ -101,21 +123,20 @@ export class NotificationEventsService
           Authorization: `Bearer ${secret}`,
           'Idempotency-Key': event.evento_clave,
         },
-        body: JSON.stringify(event.payload_json),
+        body: JSON.stringify(body),
         redirect: 'error',
         signal: AbortSignal.timeout(10000),
       });
       if (!response.ok) throw new Error('Entrega rechazada');
       const ack: unknown = await response.json();
-      if (
-        !ack ||
-        typeof ack !== 'object' ||
-        !('aceptada' in ack) ||
-        ack.aceptada !== true ||
-        !('evento_clave' in ack) ||
-        ack.evento_clave !== event.evento_clave
-      )
+      const receipt = service && ack && typeof ack === 'object' && 'notificacion' in ack ? ack.notificacion : ack;
+      if (!receipt || typeof receipt !== 'object' ||
+          !('evento_clave' in receipt) || receipt.evento_clave !== event.evento_clave ||
+          (service
+            ? !('id_destinatario' in receipt) || receipt.id_destinatario !== event.id_destinatario
+            : !('aceptada' in receipt) || receipt.aceptada !== true)) {
         throw new Error('Acuse inválido');
+      }
       await this.prisma.client.eventoNotificacion.updateMany({
         where: { id_evento: event.id_evento, token_reclamo: token },
         data: {
@@ -146,7 +167,7 @@ export class NotificationEventsService
   }
 
   async dispatchEmailOne(): Promise<boolean> {
-    if (!process.env.GMAIL_ACCESS_TOKEN || !process.env.GMAIL_SENDER_EMAIL)
+    if (process.env.NOTIFICATIONS_SERVICE_URL?.trim() || !process.env.GMAIL_ACCESS_TOKEN || !process.env.GMAIL_SENDER_EMAIL)
       return false;
     const token = randomUUID();
     const email = await this.prisma.client.$transaction(async (tx) => {

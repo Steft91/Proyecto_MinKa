@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -23,15 +24,39 @@ const LATE_CANCEL_WINDOW_MS = 24 * 60 * 60 * 1000;
 export class RegistrationService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async getAvailability(ids: string[]) {
+    const rows = await this.prisma.client.proyeccionActividad.findMany({
+      where: { id_actividad: { in: ids }, publicada: true, inicio: { gt: new Date() } },
+      select: {
+        id_actividad: true,
+        cupo_maximo: true,
+        _count: { select: { inscripciones: { where: { estado: { in: [ACTIVE_STATUS, PENDING_SUSPENSION] } } } } },
+      },
+    });
+    return rows.map((row) => ({
+      id_actividad: row.id_actividad,
+      cupos_disponibles: Math.max(0, row.cupo_maximo - row._count.inscripciones),
+    }));
+  }
+
   async upsertActivityProjection(
     activityId: string,
     input: ActivityCapacityProjectionDto,
   ) {
+    if (input.cancelacion && input.publicada) {
+      throw new BadRequestException("Una actividad cancelada no puede estar publicada.");
+    }
     return this.prisma.client.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id_actividad FROM actividad_proyeccion WHERE id_actividad = ${activityId}::uuid FOR UPDATE`;
       const existing = await tx.proyeccionActividad.findUnique({
         where: { id_actividad: activityId },
       });
+      if (existing && input.version === existing.version
+          && existing.titulo === input.titulo.trim()
+          && existing.inicio.getTime() === Date.parse(input.inicio)
+          && existing.cupo_maximo === input.cupo_maximo && existing.publicada === input.publicada) {
+        return this.capacityResult(tx, existing, input.cancelacion?.ocurrida_en);
+      }
       if (existing && input.version <= existing.version) {
         throw new ConflictException({
           codigo: "VERSION_ACTIVIDAD_OBSOLETA",
@@ -45,7 +70,7 @@ export class RegistrationService {
           estado: { in: [ACTIVE_STATUS, PENDING_SUSPENSION] },
         },
       });
-      if (input.cupo_maximo < occupied) {
+      if (input.publicada && input.cupo_maximo < occupied) {
         throw new ConflictException({
           codigo: "CUPO_MENOR_A_INSCRITOS",
           mensaje:
@@ -60,15 +85,55 @@ export class RegistrationService {
         publicada: input.publicada,
         version: input.version,
       };
-      return existing
-        ? tx.proyeccionActividad.update({
+      const projection = existing
+        ? await tx.proyeccionActividad.update({
             where: { id_actividad: activityId },
             data,
           })
-        : tx.proyeccionActividad.create({
+        : await tx.proyeccionActividad.create({
             data: { id_actividad: activityId, ...data },
           });
+      if (input.cancelacion) {
+        const registrations = await tx.inscripcion.findMany({
+          where: { id_actividad: activityId, estado: { in: [ACTIVE_STATUS, PENDING_SUSPENSION] } },
+          select: { id_inscripcion: true, id_usuario: true },
+        });
+        for (const registration of registrations) {
+          // A citizen cancellation racing this event keeps its original result.
+          const cancelled = await tx.inscripcion.updateMany({
+            where: { id_inscripcion: registration.id_inscripcion, estado: { in: [ACTIVE_STATUS, PENDING_SUSPENSION] } },
+            data: { estado: "cancelada_actividad", motivo_cancelacion: input.cancelacion.motivo, cancelada_en: new Date(input.cancelacion.ocurrida_en), penalizacion_pendiente: false },
+          });
+          if (!cancelled.count) continue;
+          await tx.eventoOutbox.create({
+            data: {
+              evento_clave: `registration:${registration.id_inscripcion}:activity-cancelled:${input.version}`,
+              tipo_evento: "RegistrationReleasedForActivityCancellation.v1",
+              id_agregado: registration.id_inscripcion,
+              payload_json: {
+                registrationId: registration.id_inscripcion,
+                userId: registration.id_usuario,
+                activityId,
+                reason: input.cancelacion.motivo,
+              },
+            },
+          });
+        }
+      }
+      return this.capacityResult(tx, projection, input.cancelacion?.ocurrida_en);
     });
+  }
+
+  private async capacityResult(
+    tx: Prisma.TransactionClient,
+    projection: { id_actividad: string; version: number; publicada: boolean },
+    cancelledAt?: string,
+  ) {
+    const canceladas = cancelledAt ? await tx.inscripcion.findMany({
+      where: { id_actividad: projection.id_actividad, estado: "cancelada_actividad", cancelada_en: new Date(cancelledAt) },
+      select: { id_usuario: true, id_inscripcion: true },
+    }) : [];
+    return { ...projection, canceladas };
   }
 
   async upsertEligibilityProjection(

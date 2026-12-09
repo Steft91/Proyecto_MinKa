@@ -12,6 +12,7 @@ import { configureApp } from '../src/configure-app.js';
 import { createPrismaClient } from '../src/database/prisma-client.js';
 import { ProposalsModule } from '../src/modules/proposals/proposals.module.js';
 import { EvaluationDispatchService } from '../src/modules/proposals/evaluation-dispatch.service.js';
+import { ActivityProjectionSyncService } from '../src/modules/registration-gateway/activity-projection-sync.service.js';
 import { EvaluationGateway } from '../src/modules/proposals/evaluation.gateway.js';
 import { ProposalsService } from '../src/modules/proposals/proposals.service.js';
 import { AuditService } from '../src/modules/audit/audit.service.js';
@@ -728,6 +729,71 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
       .toMatchObject([{ version_propuesta: 1 }, { version_propuesta: 2 }]);
   });
 
+  it.skipIf(!process.env.S3_TEST_REGISTRATION_URL || !process.env.S3_TEST_NOTIFICATIONS_URL)(
+    'integra publicación, reserva, cupo, cancelación y aviso con los dos servicios',
+    async () => {
+      const registrationUrl = process.env.S3_TEST_REGISTRATION_URL!;
+      const notificationsUrl = process.env.S3_TEST_NOTIFICATIONS_URL!;
+      const registrationToken = process.env.S3_TEST_REGISTRATION_TOKEN!;
+      const notificationsToken = process.env.S3_TEST_NOTIFICATIONS_TOKEN!;
+      vi.stubEnv('REGISTRATION_SERVICE_URL', registrationUrl);
+      vi.stubEnv('REGISTRATION_SERVICE_TOKEN', registrationToken);
+      vi.stubEnv('NOTIFICATIONS_SERVICE_URL', notificationsUrl);
+      vi.stubEnv('NOTIFICATIONS_SERVICE_TOKEN', notificationsToken);
+      try {
+        for (const user of usuarios.slice(1)) {
+          const eligibility = await fetch(`${registrationUrl}/internal/accounts/${user}/eligibility`, {
+            method: 'PUT',
+            headers: { 'x-minka-internal-token': registrationToken, 'content-type': 'application/json' },
+            body: JSON.stringify({ cuenta_activa: true, perfil_completo: true, mayor_edad: true, version: 1 }),
+          });
+          expect(eligibility.status).toBe(200);
+        }
+        const { body } = await crear({ ...valid, cupo_maximo: 1 }).expect(201);
+        const proposalId: string = body.id_propuesta;
+        await callback(outcome(proposalId)).expect(201);
+        const activity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: proposalId } });
+        const id = activity.id_actividad;
+        const sync = app.get(ActivityProjectionSyncService);
+        expect(await sync.dispatchOne()).toBe(true);
+        const getActivity = () => request(app.getHttpServer()).get(`/api/v1/activities/${id}`).expect(200);
+        expect((await getActivity()).body.cupos_disponibles).toBe(1);
+        const reserve = (user: string) => request(app.getHttpServer())
+          .post(`/api/v1/activities/${id}/registrations`).set('x-test-user', user);
+        const results = await Promise.all([reserve('other'), reserve('outsider')]);
+        expect(results.map((result) => result.status).sort((a, b) => a - b)).toEqual([201, 409]);
+        const winner = results[0].status === 201 ? 'other' : 'outsider';
+        expect((await getActivity()).body.cupos_disponibles).toBe(0);
+        const who = sesiones[winner].id_usuario;
+        await request(app.getHttpServer()).post(`/api/v1/activities/${id}/cancel`)
+          .set('x-test-user', 'owner').send({ motivo: 'Cierre del local de prueba.' }).expect(201);
+        expect(await sync.dispatchOne()).toBe(true);
+        // Model a lost local acknowledgement after Registration committed the cancellation.
+        await prisma.actividad.update({
+          where: { id_actividad: id },
+          data: { version_sync_inscripciones: activity.version_publicada },
+        });
+        expect(await sync.dispatchOne()).toBe(true);
+        expect(await sync.dispatchOne()).toBe(false);
+        await request(app.getHttpServer()).get('/api/v1/registrations/me').set('x-test-user', winner)
+          .expect(200).expect(({ body }) => expect(body).toMatchObject([
+            { id_actividad: id, estado: 'cancelada_actividad', penalizacion_pendiente: false },
+          ]));
+        await reserve(winner).expect(404);
+        while (await notifications.dispatchOne()) {
+          // Deliver the approval and cancellation persisted by this run.
+        }
+        const result = await fetch(`${notificationsUrl}/notifications/${who}`, {
+          headers: { Authorization: `Bearer ${notificationsToken}` },
+        });
+        expect(result.status).toBe(200);
+        expect(await result.json()).toMatchObject([{ evento_clave: `actividad:${id}:cancelada:${who}` }]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it('reasigna solo con aceptación expresa y mantiene la actividad y sus inscritos', async () => {
     const { body } = await crear().expect(201);
     const id: string = body.id_propuesta;
@@ -784,11 +850,12 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
       data: { id_usuario: usuarios[1], id_actividad: original.id_actividad },
     });
     const key = randomUUID();
+    const referenceTime = Date.now();
     const requestReschedule = (user = 'owner', suppliedKey = key) =>
       request(app.getHttpServer()).post(`/api/v1/activities/${original.id_actividad}/reschedule`)
         .set('x-test-user', user).set('Idempotency-Key', suppliedKey).send({
-          inicio_previsto: new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 16) + ':00.000Z',
-          fin_previsto: new Date(Date.now() + 12 * 86400000).toISOString().slice(0, 16) + ':00.000Z',
+          inicio_previsto: new Date(referenceTime + 11 * 86400000).toISOString().slice(0, 16) + ':00.000Z',
+          fin_previsto: new Date(referenceTime + 12 * 86400000).toISOString().slice(0, 16) + ':00.000Z',
           motivo: 'El nuevo horario permite más participación.',
         });
     try {

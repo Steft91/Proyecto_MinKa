@@ -13,6 +13,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { RegistrationClient } from '../registration-gateway/registration-client.js';
 import { CODIGOS_CATEGORIA } from './categories.js';
 import { CatalogFiltersDto, PublishedContentDto } from './catalog.dto.js';
 
@@ -32,7 +33,10 @@ type PublishedRow = Prisma.ActividadGetPayload<{
 
 @Injectable()
 export class CatalogService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly registrations: RegistrationClient,
+  ) {}
 
   async getCategories(): Promise<CategoriaPublica[]> {
     const categorias = await this.prisma.client.categoriaActividad.findMany({
@@ -69,7 +73,7 @@ export class CatalogService {
       : Infinity;
     const lugar = filters.location?.toLocaleLowerCase('es') ?? '';
 
-    return rows
+    const activities = rows
       .map((row) => this.toPublicActivity(row))
       .filter(
         (actividad) =>
@@ -84,6 +88,7 @@ export class CatalogService {
           Date.parse(a.inicio_previsto) - Date.parse(b.inicio_previsto) ||
           a.id_actividad.localeCompare(b.id_actividad),
       );
+    return this.withCurrentCapacity(activities);
   }
 
   async getActivityDetail(id: string): Promise<ActividadPublica> {
@@ -97,11 +102,21 @@ export class CatalogService {
         mensaje: 'La actividad no está disponible en el catálogo.',
       });
     }
-    return this.toPublicActivity(row);
+    const [activity] = await this.withCurrentCapacity([this.toPublicActivity(row)]);
+    return activity;
   }
 
   async calculateAvailability(id: string): Promise<number> {
     return (await this.getActivityDetail(id)).cupos_disponibles;
+  }
+
+  private async withCurrentCapacity(activities: ActividadPublica[]): Promise<ActividadPublica[]> {
+    if (!this.registrations.enabled()) return activities;
+    const capacity = await this.registrations.availability(activities.map((activity) => activity.id_actividad));
+    return activities.map((activity) => ({
+      ...activity,
+      cupos_disponibles: Math.min(activity.cupo_maximo, capacity.get(activity.id_actividad) ?? 0),
+    }));
   }
 
   private toPublicActivity(row: PublishedRow): ActividadPublica {

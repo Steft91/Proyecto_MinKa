@@ -316,6 +316,10 @@ model Actividad {
   finalizada_en           DateTime?       @db.Timestamptz(3)
   cancelada_en            DateTime?       @db.Timestamptz(3)
   motivo_cancelacion      String?
+  version_sync_inscripciones Int @default(0)
+  reclamo_sync_inscripciones String? @db.Uuid
+  vence_sync_inscripciones DateTime? @db.Timestamptz(3)
+  proximo_sync_inscripciones DateTime @default(now()) @db.Timestamptz(3)
   propuesta               Propuesta       @relation(fields: [id_propuesta], references: [id_propuesta], onDelete: Restrict)
   organizador_actual      Usuario         @relation(fields: [id_organizador_actual], references: [id_usuario], onDelete: Restrict)
   inscripciones           Inscripcion[]

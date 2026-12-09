@@ -125,6 +125,16 @@ export class ActivityLifecycleService {
         metadatos_json: { id_propuesta_reprogramacion: proposal.id_propuesta },
         evento_clave: `actividad:${id}:reprogramacion:${proposal.id_propuesta}`,
       }, tx);
+      await this.notifications.enqueue({
+        evento_clave: `actividad:${id}:reprogramacion:${proposal.id_propuesta}:${actual.id_usuario}`,
+        tipo_evento: 'actividad_reprogramacion_solicitada',
+        id_destinatario: actual.id_usuario,
+        id_actividad: id,
+        id_propuesta: proposal.id_propuesta,
+        titulo: 'Reprogramación enviada',
+        mensaje: 'El nuevo horario está pendiente de evaluación. Las inscripciones siguen en la actividad original.',
+        ocurrido_en: new Date().toISOString(),
+      }, tx);
       return proposal;
     });
   }
