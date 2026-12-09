@@ -29,6 +29,7 @@ model Notificacion {
   token_reclamo   String?       @db.VarChar(36)
   reclamo_hasta   DateTime?     @db.Timestamptz(3)
   entregada_en    DateTime?     @db.Timestamptz(3)
+  leida_en        DateTime?     @db.Timestamptz(3)
   ultimo_error    String?
   creada_en       DateTime      @default(now()) @db.Timestamptz(3)
 

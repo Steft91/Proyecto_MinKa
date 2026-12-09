@@ -161,4 +161,23 @@ export interface RevisionResuelta {
   id_actividad: string | null;
 }
 
+/** Evento resuelto por attendance-service; solo una clave por participación. */
+export interface ParticipacionResuelta {
+  evento_clave: string;
+  id_usuario: string;
+  id_actividad: string;
+  resultado: "completada" | "cancelacion_tardia" | "inasistencia";
+  ocurrido_en: string;
+}
+
+export interface SolicitudAvisoInterno {
+  evento_clave: string;
+  tipo_evento: string;
+  id_destinatario: string;
+  destinatario_correo: string;
+  titulo: string;
+  mensaje: string;
+  payload: Record<string, unknown>;
+}
+
 export * from "./registration.js";

@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
+import { NotFoundException } from "@nestjs/common";
 import { Prisma } from "./generated/prisma/client.js";
 import { PrismaService } from "./database/prisma.service.js";
 
@@ -18,6 +19,11 @@ export class NotificationService implements OnModuleInit, OnModuleDestroy {
     });
   }
   list(userId: string) { return this.prisma.client.notificacion.findMany({ where: { id_destinatario: userId }, orderBy: { creada_en: "desc" }, take: 100 }); }
+  async markRead(userId: string, notificationId: string) {
+    const updated = await this.prisma.client.notificacion.updateMany({ where: { id_notificacion: notificationId, id_destinatario: userId }, data: { leida_en: new Date() } });
+    if (!updated.count) throw new NotFoundException("No existe el aviso para este usuario.");
+    return { id_notificacion: notificationId, leida: true };
+  }
   async dispatchOne(): Promise<boolean> {
     const accessToken = process.env.GMAIL_ACCESS_TOKEN;
     const sender = process.env.GMAIL_SENDER_EMAIL;

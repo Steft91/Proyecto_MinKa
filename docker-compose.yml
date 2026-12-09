@@ -11,7 +11,10 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./apps/services/identity-service/docker/init-identity-db.sql:/docker-entrypoint-initdb.d/05-identity-db.sql:ro
       - ./apps/services/registration-service/docker/init-registration-db.sql:/docker-entrypoint-initdb.d/10-registration-db.sql:ro
+      - ./apps/services/reputation-service/docker/init-reputation-db.sql:/docker-entrypoint-initdb.d/20-reputation-db.sql:ro
+      - ./apps/services/notifications-service/docker/init-notifications-db.sql:/docker-entrypoint-initdb.d/30-notifications-db.sql:ro
     healthcheck:
       test:
         [
@@ -44,6 +47,76 @@ services:
           "-e",
           "fetch('http://127.0.0.1:3011/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  identity-service:
+    profiles: ["services"]
+    build:
+      context: .
+      dockerfile: apps/services/identity-service/Dockerfile
+    environment:
+      PORT: 3010
+      IDENTITY_DATABASE_URL: postgresql://${POSTGRES_USER:-minka}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/minka_identity?schema=public
+      IDENTITY_SERVICE_TOKEN: ${IDENTITY_SERVICE_TOKEN:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    ports:
+      - "127.0.0.1:3010:3010"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3010/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  reputation-service:
+    profiles: ["services"]
+    build:
+      context: .
+      dockerfile: apps/services/reputation-service/Dockerfile
+    environment:
+      PORT: 3012
+      REPUTATION_DATABASE_URL: postgresql://${POSTGRES_USER:-minka}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/minka_reputation?schema=public
+      REPUTATION_SERVICE_TOKEN: ${REPUTATION_SERVICE_TOKEN:-}
+    ports: ["127.0.0.1:3012:3012"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3012/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  notifications-service:
+    profiles: ["services"]
+    build:
+      context: .
+      dockerfile: apps/services/notifications-service/Dockerfile
+    environment:
+      PORT: 3013
+      NOTIFICATIONS_DATABASE_URL: postgresql://${POSTGRES_USER:-minka}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/minka_notifications?schema=public
+      NOTIFICATIONS_SERVICE_TOKEN: ${NOTIFICATIONS_SERVICE_TOKEN:-}
+      GMAIL_SENDER_EMAIL: ${GMAIL_SENDER_EMAIL:-}
+      GMAIL_ACCESS_TOKEN: ${GMAIL_ACCESS_TOKEN:-}
+    ports: ["127.0.0.1:3013:3013"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3013/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 3s
       retries: 5
