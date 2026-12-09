@@ -1,1 +1,0 @@
-El cliente Prisma se genera en src/generated/prisma al ejecutar db:generate.

@@ -38,6 +38,7 @@ model MovimientoReputacion {
   estrellas_delta   Decimal         @db.Decimal(3, 1)
   puntos_despues    Int
   estrellas_despues Decimal         @db.Decimal(3, 1)
+  motivo            String?         @db.VarChar(500)
   creado_en         DateTime        @default(now()) @db.Timestamptz(3)
   saldo             SaldoReputacion @relation(fields: [id_usuario], references: [id_usuario], onDelete: Restrict)
 

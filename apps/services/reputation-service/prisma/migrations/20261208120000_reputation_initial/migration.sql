@@ -15,6 +15,7 @@ CREATE TABLE movimiento_reputacion (
   estrellas_delta DECIMAL(3,1) NOT NULL,
   puntos_despues INTEGER NOT NULL CHECK (puntos_despues >= 0),
   estrellas_despues DECIMAL(3,1) NOT NULL CHECK (estrellas_despues >= 0 AND estrellas_despues <= 5),
+  motivo VARCHAR(500),
   creado_en TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX movimiento_reputacion_usuario_fecha_idx ON movimiento_reputacion(id_usuario, creado_en);

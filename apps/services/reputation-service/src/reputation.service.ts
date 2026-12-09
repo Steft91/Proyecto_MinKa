@@ -29,8 +29,10 @@ export class ReputationService {
         if (!current) throw new NotFoundException("No se pudo inicializar el saldo.");
         const points = Math.max(0, current.puntos + input.puntos_delta);
         const stars = Math.max(0, Math.min(5, Number(current.estrellas) + input.estrellas_delta_tenths / 10));
+        const appliedPoints = points - current.puntos;
+        const appliedStars = stars - Number(current.estrellas);
         const saldo = await tx.saldoReputacion.update({ where: { id_usuario: input.id_usuario }, data: { puntos: points, estrellas: new Prisma.Decimal(stars.toFixed(1)), version: { increment: 1 } } });
-        const movimiento = await tx.movimientoReputacion.create({ data: { id_usuario: input.id_usuario, evento_id: input.evento_clave, tipo: input.tipo, puntos_delta: input.puntos_delta, estrellas_delta: new Prisma.Decimal((input.estrellas_delta_tenths / 10).toFixed(1)), puntos_despues: points, estrellas_despues: new Prisma.Decimal(stars.toFixed(1)) } });
+        const movimiento = await tx.movimientoReputacion.create({ data: { id_usuario: input.id_usuario, evento_id: input.evento_clave, tipo: input.tipo, puntos_delta: appliedPoints, estrellas_delta: new Prisma.Decimal(appliedStars.toFixed(1)), puntos_despues: points, estrellas_despues: new Prisma.Decimal(stars.toFixed(1)), motivo: input.motivo } });
         await tx.eventoOutbox.create({ data: { clave: `reputation.updated:${input.evento_clave}`, tipo: "ReputationUpdated.v1", id_agregado: input.id_usuario, payload: { id_usuario: input.id_usuario, puntos: points, estrellas: stars, evento_clave: input.evento_clave } } });
         return { duplicado: false, saldo, movimiento };
       });
