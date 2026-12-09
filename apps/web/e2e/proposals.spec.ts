@@ -166,6 +166,14 @@ test('crea en PostgreSQL, muestra estado pendiente y permite revisar la propuest
   const history = page.getByRole('region', { name: 'Historial de la propuesta' });
   await expect(history.getByText('Propuesta presentada')).toBeVisible();
   await expect(history.getByText('Versión 1')).toBeVisible();
+  await page.getByRole('link', { name: 'Editar propuesta' }).click();
+  await expect(page.getByLabel('Finalidad comunitaria', { exact: true })).toHaveValue('Reducir los residuos del barrio.');
+  await page.getByLabel('Finalidad comunitaria', { exact: true }).fill('Mejorar el reciclaje barrial.');
+  await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(page.getByRole('heading', { name: 'Cambios guardados' })).toBeVisible();
+  await page.getByRole('link', { name: 'Ver mi propuesta' }).click();
+  await expect(history.getByText('Propuesta editada')).toBeVisible();
+  await expect(history.getByText('Versión 2')).toBeVisible();
   await page.getByRole('link', { name: 'Mis propuestas', exact: true }).last().click();
   await expect(
     page.getByRole('link', { name: 'Consultar propuesta Jornada propuesta por los vecinos' }),

@@ -1,9 +1,9 @@
 import { Component, inject, signal } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { forkJoin } from 'rxjs';
+import { forkJoin, of, switchMap } from 'rxjs';
 import type { CategoriaPublica, CrearPropuesta, PropuestaPropia } from '@minka/contracts';
 import { CatalogApiService } from '../catalog/catalog-api.service';
 import { ProposalsApiService } from './proposals-api.service';
@@ -25,6 +25,9 @@ export class ProposalFormComponent {
   private readonly api = inject(ProposalsApiService);
   private readonly catalog = inject(CatalogApiService);
   private readonly fb = inject(FormBuilder);
+  private readonly route = inject(ActivatedRoute);
+  private readonly editing = signal<PropuestaPropia | null>(null);
+  readonly editMode = signal(false);
   private readonly creationKey = crypto.randomUUID();
   readonly categories = signal<CategoriaPublica[]>([]);
   readonly loading = signal(true);
@@ -65,13 +68,39 @@ export class ProposalFormComponent {
   });
 
   constructor() {
-    forkJoin({ categories: this.catalog.getCategories(), eligibility: this.api.eligibility() })
-      .pipe(takeUntilDestroyed())
-      .subscribe({
-        next: ({ categories, eligibility }) => {
+    this.route.paramMap.pipe(
+      switchMap((params) => {
+        const id = params.get('id');
+        this.editMode.set(id !== null);
+        this.loading.set(true);
+        this.allowed.set(false);
+        this.created.set(null);
+        this.error.set('');
+        return forkJoin({
+          categories: this.catalog.getCategories(),
+          eligibility: this.api.eligibility(),
+          proposal: id ? this.api.detail(id) : of(null),
+        });
+      }),
+      takeUntilDestroyed(),
+    ).subscribe({
+        next: ({ categories, eligibility, proposal }) => {
           this.categories.set(categories);
-          this.allowed.set(eligibility.puede_proponer);
-          this.eligibilityMessage.set(eligibility.motivo ?? '');
+          this.editing.set(proposal);
+          const locked = proposal?.estado === 'aprobada' || proposal?.estado === 'retirada';
+          this.allowed.set(eligibility.puede_proponer && !locked);
+          this.eligibilityMessage.set(locked ? 'Esta propuesta ya no se puede editar.' : eligibility.motivo ?? '');
+          if (proposal) {
+            const localInput = (date: string) =>
+              new Date(Date.parse(date) - 5 * 3600000).toISOString().slice(0, 16);
+            this.form.reset({
+              ...proposal,
+              inicio_previsto: localInput(proposal.inicio_previsto),
+              fin_previsto: localInput(proposal.fin_previsto),
+            });
+          } else {
+            this.form.reset();
+          }
           this.loading.set(false);
         },
         error: (error: HttpErrorResponse) => {
@@ -79,7 +108,9 @@ export class ProposalFormComponent {
           this.eligibilityMessage.set(
             error.status === 401
               ? 'Necesitas iniciar sesión y completar tu perfil para presentar una propuesta.'
-              : 'No pudimos comprobar si puedes proponer. Vuelve a abrir el formulario para reintentar.',
+              : error.status === 403 || error.status === 404
+                ? 'No puedes editar esta propuesta.'
+                : 'No pudimos preparar el formulario. Vuelve a abrirlo para reintentar.',
           );
         },
       });
@@ -115,9 +146,28 @@ export class ProposalFormComponent {
       inicio_previsto: new Date(`${values.inicio_previsto}-05:00`).toISOString(),
       fin_previsto: new Date(`${values.fin_previsto}-05:00`).toISOString(),
     };
+    const proposal = this.editing();
+    if (proposal) {
+      if (!this.form.controls.inicio_previsto.dirty) body.inicio_previsto = proposal.inicio_previsto;
+      if (!this.form.controls.fin_previsto.dirty) body.fin_previsto = proposal.fin_previsto;
+    }
+    const cambios = proposal
+      ? Object.fromEntries(
+          (Object.keys(body) as (keyof CrearPropuesta)[])
+            .filter((key) => body[key] !== proposal[key])
+            .map((key) => [key, body[key]]),
+        )
+      : {};
+    if (proposal && Object.keys(cambios).length === 0) {
+      this.error.set('No hay cambios que guardar.');
+      return;
+    }
     this.saving.set(true);
     this.error.set('');
-    this.api.create(body, this.creationKey).subscribe({
+    const save = proposal
+      ? this.api.update(proposal.id_propuesta, { version_propuesta: proposal.version_actual, cambios })
+      : this.api.create(body, this.creationKey);
+    save.subscribe({
       next: (proposal) => {
         this.saving.set(false);
         this.created.set(proposal);
@@ -125,7 +175,7 @@ export class ProposalFormComponent {
       error: (error: HttpErrorResponse) => {
         this.saving.set(false);
         this.error.set(
-          error.error?.mensaje ?? 'No pudimos registrar la propuesta. Puedes reintentar el envío.',
+          error.error?.mensaje ?? 'No pudimos guardar la propuesta. Puedes reintentar.',
         );
       },
     });

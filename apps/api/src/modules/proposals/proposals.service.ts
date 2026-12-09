@@ -7,11 +7,13 @@ import {
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { plainToInstance } from 'class-transformer';
 import { isUUID, validateSync } from 'class-validator';
 import type {
   AccionHistorialPropuesta,
   CrearPropuesta,
+  EditarPropuesta,
   ElegibilidadPropuesta,
   EventoHistorialPropuesta,
   PropuestaEvaluable,
@@ -30,6 +32,7 @@ type ProposalRow = Prisma.PropuestaGetPayload<{ include: { categoria: true } }>;
 
 const historyActions: AccionHistorialPropuesta[] = [
   'propuesta_creada',
+  'propuesta_editada',
   'evaluacion_aplicada',
   'evaluacion_derivada',
   'revision_administrativa',
@@ -80,28 +83,7 @@ export class ProposalsService {
         codigo: 'CLAVE_INVALIDA',
         mensaje: 'La clave de creación debe ser un UUID.',
       });
-    const input = plainToInstance(CreateProposalDto, body);
-    if (
-      validateSync(input, { whitelist: true, forbidNonWhitelisted: true })
-        .length
-    ) {
-      throw new BadRequestException({
-        codigo: 'DATOS_INVALIDOS',
-        mensaje: 'Revisa los campos de tu propuesta.',
-      });
-    }
-    const normalized: CrearPropuesta = {
-      titulo: input.titulo,
-      descripcion: input.descripcion,
-      finalidad_comunitaria: input.finalidad_comunitaria,
-      categoria_codigo: input.categoria_codigo,
-      direccion_lugar: input.direccion_lugar,
-      latitud_lugar: input.latitud_lugar,
-      longitud_lugar: input.longitud_lugar,
-      cupo_maximo: input.cupo_maximo,
-      inicio_previsto: new Date(input.inicio_previsto).toISOString(),
-      fin_previsto: new Date(input.fin_previsto).toISOString(),
-    };
+    const normalized = this.normalizeContent(body);
     return this.prisma.client.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id_usuario FROM usuario WHERE id_usuario = ${identity.id_usuario}::uuid FOR UPDATE`;
       const actual = await this.loadCurrentSession(tx, identity);
@@ -288,6 +270,98 @@ export class ProposalsService {
     });
   }
 
+  async updateOwned(
+    sesion: SesionActual | undefined,
+    id: string,
+    edit: EditarPropuesta,
+  ): Promise<PropuestaPropia> {
+    const identity = this.requireSession(sesion);
+    return this.prisma.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_usuario FROM usuario WHERE id_usuario = ${identity.id_usuario}::uuid FOR UPDATE`;
+      this.access.assertCanPropose(await this.loadCurrentSession(tx, identity));
+      await tx.$queryRaw`SELECT id_propuesta FROM propuesta WHERE id_propuesta = ${id}::uuid FOR UPDATE`;
+      const row = await tx.propuesta.findUnique({
+        where: { id_propuesta: id },
+        include: { categoria: true, actividad: true },
+      });
+      if (!row) {
+        throw new NotFoundException({ codigo: 'PROPUESTA_NO_ENCONTRADA', mensaje: 'La propuesta no existe.' });
+      }
+      if (row.id_proponente !== identity.id_usuario) {
+        throw new ForbiddenException({ codigo: 'PROPUESTA_AJENA', mensaje: 'Solo puedes editar tus propias propuestas.' });
+      }
+      if (row.version_actual !== edit.version_propuesta) {
+        throw new ConflictException({ codigo: 'VERSION_DESACTUALIZADA', mensaje: 'Vuelve a abrir la propuesta para editar la versión actual.' });
+      }
+      if (row.actividad || row.estado === 'aprobada' || row.estado === 'retirada') {
+        throw new ConflictException({
+          codigo: 'PROPUESTA_NO_EDITABLE',
+          mensaje: row.actividad
+            ? 'Los cambios de una actividad publicada se gestionan desde la actividad.'
+            : 'La propuesta ya no admite cambios.',
+        });
+      }
+
+      const { id_propuesta: _id, version_actual: _version, ...before } = this.toEvaluable(row);
+      const keys = Object.keys(edit.cambios);
+      if (!keys.length || keys.some((key) => !Object.hasOwn(before, key))) {
+        throw new BadRequestException({ codigo: 'CAMBIOS_INVALIDOS', mensaje: 'Indica campos editables de la propuesta.' });
+      }
+      const candidate = this.normalizeContent({ ...before, ...edit.cambios });
+      const fields = (Object.keys(before) as (keyof CrearPropuesta)[]).filter(
+        (key) => before[key] !== candidate[key],
+      );
+      if (!fields.length) return this.toOwnProposal(row);
+
+      const requiresEvaluation = fields.some((field) => {
+        if (field !== 'titulo' && field !== 'descripcion') return true;
+        const simplify = (text: string) => text.replace(/\s+/g, ' ').trim();
+        return simplify(before[field]) !== simplify(candidate[field]);
+      });
+      if (requiresEvaluation) this.validateObjectiveFields(candidate);
+      const category = await tx.categoriaActividad.findUnique({
+        where: { codigo: candidate.categoria_codigo },
+      });
+      if (!category?.habilitada) {
+        throw new UnprocessableEntityException({
+          codigo: 'CATEGORIA_NO_DISPONIBLE',
+          mensaje: 'La categoría seleccionada no está habilitada.',
+        });
+      }
+      const { categoria_codigo: _code, inicio_previsto, fin_previsto, ...content } = candidate;
+      const updated = await tx.propuesta.update({
+        where: { id_propuesta: id },
+        data: {
+          ...content,
+          id_categoria: category.id_categoria,
+          inicio_previsto: new Date(inicio_previsto),
+          fin_previsto: new Date(fin_previsto),
+          version_actual: row.version_actual + Number(requiresEvaluation),
+          estado: requiresEvaluation ? 'pendiente_evaluacion' : row.estado,
+        },
+        include: { categoria: true },
+      });
+      if (requiresEvaluation) await this.enqueueEvaluation(tx, updated);
+      await this.audit.record({
+        id_actor: identity.id_usuario,
+        entidad_afectada: 'propuesta',
+        identificador_afectado: id,
+        accion: 'propuesta_editada',
+        estado_anterior: row.estado,
+        estado_nuevo: updated.estado,
+        motivo: requiresEvaluation ? 'Cambio enviado a una nueva evaluación.' : 'Se corrigió el formato del texto.',
+        metadatos_json: {
+          version_propuesta: updated.version_actual,
+          campos_modificados: fields,
+          antes: before,
+          despues: candidate,
+        },
+        evento_clave: `propuesta:${id}:edicion:${randomUUID()}`,
+      }, tx);
+      return this.toOwnProposal(updated);
+    });
+  }
+
   async submitForEvaluation(
     sesion: SesionActual | undefined,
     id: string,
@@ -317,6 +391,25 @@ export class ProposalsService {
         });
       await this.enqueueEvaluation(tx, row);
     });
+  }
+
+  private normalizeContent(body: CrearPropuesta): CrearPropuesta {
+    const input = plainToInstance(CreateProposalDto, body);
+    if (validateSync(input, { whitelist: true, forbidNonWhitelisted: true }).length) {
+      throw new BadRequestException({ codigo: 'DATOS_INVALIDOS', mensaje: 'Revisa los campos de tu propuesta.' });
+    }
+    return {
+      titulo: input.titulo,
+      descripcion: input.descripcion,
+      finalidad_comunitaria: input.finalidad_comunitaria,
+      categoria_codigo: input.categoria_codigo,
+      direccion_lugar: input.direccion_lugar,
+      latitud_lugar: input.latitud_lugar,
+      longitud_lugar: input.longitud_lugar,
+      cupo_maximo: input.cupo_maximo,
+      inicio_previsto: new Date(input.inicio_previsto).toISOString(),
+      fin_previsto: new Date(input.fin_previsto).toISOString(),
+    };
   }
 
   private requireSession(sesion?: SesionActual): SesionActual {

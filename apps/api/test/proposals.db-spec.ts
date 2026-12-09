@@ -697,6 +697,51 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     }
   });
 
+  it('registra una corrección de formato y encola solo los cambios de contenido', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    const update = (cambios: object, user = 'owner', version = 1) =>
+      request(app.getHttpServer()).patch(`/api/v1/proposals/${id}`)
+        .set('x-test-user', user).send({ version_propuesta: version, cambios });
+    await update({ titulo: 'Propuesta ajena' }, 'other').expect(403);
+    await update({ estado: 'aprobada' }).expect(400);
+    await update({ titulo: 'Reciclaje  de prueba' }).expect(200)
+      .expect(({ body }) => expect(body.version_actual).toBe(1));
+    expect(await prisma.solicitudEvaluacion.count({ where: { id_propuesta: id } })).toBe(1);
+    await update({ finalidad_comunitaria: 'Organizar la separación de residuos.' }).expect(200)
+      .expect(({ body }) => expect(body).toMatchObject({ version_actual: 2, estado: 'pendiente_evaluacion' }));
+    await callback(outcome(id)).expect(409);
+    await update({ longitud_lugar: -78.42 }, 'owner', 2).expect(422);
+    await update({ titulo: 'Versión obsoleta' }).expect(409);
+    expect(await prisma.solicitudEvaluacion.count({ where: { id_propuesta: id } })).toBe(2);
+    const history = await request(app.getHttpServer()).get(`/api/v1/proposals/${id}/history`)
+      .set('x-test-user', 'owner').expect(200);
+    expect(history.body.filter((entry: { accion: string }) => entry.accion === 'propuesta_editada'))
+      .toMatchObject([{ version_propuesta: 1 }, { version_propuesta: 2 }]);
+  });
+
+  it('protege el horario publicado y sus inscripciones de una edición directa', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    await callback(outcome(id)).expect(201);
+    const activity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } });
+    const registration = await prisma.inscripcion.create({
+      data: { id_usuario: usuarios[1], id_actividad: activity.id_actividad },
+    });
+    try {
+      await request(app.getHttpServer()).patch(`/api/v1/proposals/${id}`)
+        .set('x-test-user', 'owner')
+        .send({ version_propuesta: 1, cambios: { inicio_previsto: new Date(Date.now() + 86400000).toISOString() } })
+        .expect(409);
+      expect(await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } })).toEqual(activity);
+      expect(await prisma.inscripcion.findUniqueOrThrow({
+        where: { id_inscripcion: registration.id_inscripcion },
+      })).toEqual(registration);
+    } finally {
+      await prisma.inscripcion.delete({ where: { id_inscripcion: registration.id_inscripcion } });
+    }
+  });
+
   it('muestra al autor un historial ordenado y conserva la versión de registros anteriores', async () => {
     const { body } = await crear().expect(201);
     const id: string = body.id_propuesta;

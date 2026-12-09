@@ -2,9 +2,11 @@
   <a class="back-link" routerLink="/actividades">← Volver al catálogo</a>
   @if (created(); as proposal) {
     <div class="state-panel" role="status">
-      <h1>Propuesta registrada</h1>
+      <h1>{{ editMode() ? 'Cambios guardados' : 'Propuesta registrada' }}</h1>
       <p>{{ proposal.titulo }}</p>
-      <p>Quedó pendiente de evaluación. Podrás consultar su estado en “Mis propuestas”.</p>
+      @if (proposal.estado === 'pendiente_evaluacion') {
+        <p>La propuesta está pendiente de evaluación.</p>
+      }
       <a
         class="button-primary button-link"
         [routerLink]="['/mis-propuestas', proposal.id_propuesta]"
@@ -14,8 +16,12 @@
   } @else {
     <header class="proposal-heading">
       <p class="eyebrow">Una iniciativa para La Mena 2</p>
-      <h1>Proponer una actividad</h1>
-      <p>Completa todos los campos. La propuesta se evaluará antes de publicarse.</p>
+      <h1>{{ editMode() ? 'Editar propuesta' : 'Proponer una actividad' }}</h1>
+      @if (editMode()) {
+        <p>Los cambios de contenido vuelven a evaluación.</p>
+      } @else {
+        <p>Completa todos los campos. La propuesta se evaluará antes de publicarse.</p>
+      }
     </header>
     @if (loading()) {
       <p role="status">Comprobando requisitos…</p>
@@ -180,7 +186,7 @@
           type="submit"
           [disabled]="loading() || !allowed() || saving()"
         >
-          {{ saving() ? 'Guardando…' : 'Enviar propuesta' }}
+          {{ saving() ? 'Guardando…' : editMode() ? 'Guardar cambios' : 'Enviar propuesta' }}
         </button>
       </div>
     </form>

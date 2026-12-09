@@ -9,6 +9,7 @@ import { ProposalsApiService } from './proposals-api.service';
 import { ESTADOS_PROPUESTA } from './my-proposals.component';
 
 const ACCIONES: Record<AccionHistorialPropuesta, string> = {
+  propuesta_editada: 'Propuesta editada',
   propuesta_creada: 'Propuesta presentada',
   evaluacion_aplicada: 'Evaluación registrada',
   evaluacion_derivada: 'Enviada a revisión',
@@ -46,6 +47,11 @@ interface HistoryState {
             <span class="category-tag">{{ labels[proposal.estado] }}</span>
             <h1>{{ proposal.titulo }}</h1>
             <p>Versión {{ proposal.version_actual }}</p>
+            @if (proposal.estado !== 'aprobada' && proposal.estado !== 'retirada') {
+              <a class="button-text" [routerLink]="['/mis-propuestas', proposal.id_propuesta, 'editar']">
+                Editar propuesta
+              </a>
+            }
           </header>
           <div class="detail-layout">
             <div class="detail-description">

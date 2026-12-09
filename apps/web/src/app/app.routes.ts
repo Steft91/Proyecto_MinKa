@@ -44,6 +44,11 @@ export const routes: Routes = [
       import('./features/proposals/my-proposals.component').then((m) => m.MyProposalsComponent),
   },
   {
+    path: 'mis-propuestas/:id/editar',
+    loadComponent: () =>
+      import('./features/proposals/proposal-form.component').then((m) => m.ProposalFormComponent),
+  },
+  {
     path: 'mis-propuestas/:id',
     loadComponent: () =>
       import('./features/proposals/my-proposal-detail.component').then(

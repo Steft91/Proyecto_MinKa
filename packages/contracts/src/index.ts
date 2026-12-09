@@ -125,9 +125,15 @@ export interface PropuestaPropia extends PropuestaEvaluable {
 
 export type AccionHistorialPropuesta =
   | "propuesta_creada"
+  | "propuesta_editada"
   | "evaluacion_aplicada"
   | "evaluacion_derivada"
   | "revision_administrativa";
+
+export interface EditarPropuesta {
+  version_propuesta: number;
+  cambios: Partial<CrearPropuesta>;
+}
 
 export interface EventoHistorialPropuesta {
   id_evento: string;
