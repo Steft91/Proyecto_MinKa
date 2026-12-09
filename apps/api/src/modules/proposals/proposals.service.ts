@@ -88,80 +88,109 @@ export class ProposalsService {
       await tx.$queryRaw`SELECT id_usuario FROM usuario WHERE id_usuario = ${identity.id_usuario}::uuid FOR UPDATE`;
       const actual = await this.loadCurrentSession(tx, identity);
       this.access.assertCanPropose(actual);
-      if (clave) {
-        const previous = await tx.propuesta.findUnique({
-          where: {
-            id_proponente_clave_creacion: {
-              id_proponente: actual.id_usuario,
-              clave_creacion: clave,
-            },
-          },
-          include: {
-            categoria: true,
-            solicitudes_evaluacion: { where: { version_propuesta: 1 } },
-          },
-        });
-        if (previous) {
-          const original =
-            previous.solicitudes_evaluacion[0]?.contenido_json ??
-            this.toEvaluable(previous);
-          if (
-            !Object.entries(normalized).every(
-              ([key, value]) =>
-                (original as Record<string, unknown>)[key] === value,
-            )
-          ) {
-            throw new ConflictException({
-              codigo: 'CLAVE_REUTILIZADA',
-              mensaje: 'Esta clave ya fue usada para otra propuesta.',
-            });
-          }
-          return this.toOwnProposal(previous);
-        }
-      }
-      this.validateObjectiveFields(normalized);
-      const categoria = await tx.categoriaActividad.findUnique({
-        where: { codigo: normalized.categoria_codigo },
-      });
-      if (!categoria?.habilitada)
-        throw new UnprocessableEntityException({
-          codigo: 'CATEGORIA_NO_DISPONIBLE',
-          mensaje: 'La categoría seleccionada no está habilitada.',
-        });
-      const {
-        categoria_codigo: _codigo,
-        inicio_previsto,
-        fin_previsto,
-        ...fields
-      } = normalized;
-      const propuesta = await tx.propuesta.create({
-        data: {
-          ...fields,
-          inicio_previsto: new Date(inicio_previsto),
-          fin_previsto: new Date(fin_previsto),
-          id_categoria: categoria.id_categoria,
-          id_proponente: actual.id_usuario,
-          clave_creacion: clave,
-          estado: 'pendiente_evaluacion',
-          version_actual: 1,
-        },
-        include: { categoria: true },
-      });
-      await this.enqueueEvaluation(tx, propuesta);
-      await this.audit.record(
-        {
-          id_actor: actual.id_usuario,
-          entidad_afectada: 'propuesta',
-          identificador_afectado: propuesta.id_propuesta,
-          accion: 'propuesta_creada',
-          metadatos_json: { version_propuesta: propuesta.version_actual },
-          estado_nuevo: 'pendiente_evaluacion',
-          evento_clave: `propuesta:${propuesta.id_propuesta}:v1:creada`,
-        },
-        tx,
-      );
-      return this.toOwnProposal(propuesta);
+      return this.createLocked(tx, actual, normalized, clave);
     });
+  }
+
+  async createLinked(
+    tx: Prisma.TransactionClient,
+    actual: SesionActual,
+    content: CrearPropuesta,
+    link: { proposalId: string; reason: string },
+    key: string,
+  ): Promise<PropuestaPropia> {
+    this.access.assertCanPropose(actual);
+    return this.createLocked(tx, actual, this.normalizeContent(content), key, link);
+  }
+
+  private async createLocked(
+    tx: Prisma.TransactionClient,
+    actual: SesionActual,
+    normalized: CrearPropuesta,
+    clave?: string,
+    link?: { proposalId: string; reason: string },
+  ): Promise<PropuestaPropia> {
+    if (clave) {
+      const previous = await tx.propuesta.findUnique({
+        where: {
+          id_proponente_clave_creacion: {
+            id_proponente: actual.id_usuario,
+            clave_creacion: clave,
+          },
+        },
+        include: {
+          categoria: true,
+          solicitudes_evaluacion: { where: { version_propuesta: 1 } },
+        },
+      });
+      if (previous) {
+        const original =
+          previous.solicitudes_evaluacion[0]?.contenido_json ??
+          this.toEvaluable(previous);
+        if (
+          previous.id_propuesta_origen !== (link?.proposalId ?? null) ||
+          !Object.entries(normalized).every(
+            ([key, value]) =>
+              (original as Record<string, unknown>)[key] === value,
+          )
+        ) {
+          throw new ConflictException({
+            codigo: 'CLAVE_REUTILIZADA',
+            mensaje: 'Esta clave ya fue usada para otra propuesta.',
+          });
+        }
+        return this.toOwnProposal(previous);
+      }
+    }
+    if (link && await tx.propuesta.count({
+      where: { id_propuesta_origen: link.proposalId, estado: { in: ['pendiente_evaluacion', 'en_revision'] } },
+    })) {
+      throw new ConflictException({ codigo: 'REPROGRAMACION_PENDIENTE', mensaje: 'Ya existe una reprogramación pendiente para esta actividad.' });
+    }
+    this.validateObjectiveFields(normalized);
+    const categoria = await tx.categoriaActividad.findUnique({
+      where: { codigo: normalized.categoria_codigo },
+    });
+    if (!categoria?.habilitada)
+      throw new UnprocessableEntityException({
+        codigo: 'CATEGORIA_NO_DISPONIBLE',
+        mensaje: 'La categoría seleccionada no está habilitada.',
+      });
+    const {
+      categoria_codigo: _codigo,
+      inicio_previsto,
+      fin_previsto,
+      ...fields
+    } = normalized;
+    const propuesta = await tx.propuesta.create({
+      data: {
+        ...fields,
+        inicio_previsto: new Date(inicio_previsto),
+        fin_previsto: new Date(fin_previsto),
+        id_categoria: categoria.id_categoria,
+        id_proponente: actual.id_usuario,
+        id_propuesta_origen: link?.proposalId,
+        clave_creacion: clave,
+        estado: 'pendiente_evaluacion',
+        version_actual: 1,
+      },
+      include: { categoria: true },
+    });
+    await this.enqueueEvaluation(tx, propuesta);
+    await this.audit.record(
+      {
+        id_actor: actual.id_usuario,
+        entidad_afectada: 'propuesta',
+        identificador_afectado: propuesta.id_propuesta,
+        accion: 'propuesta_creada',
+        motivo: link?.reason,
+        metadatos_json: { version_propuesta: propuesta.version_actual },
+        estado_nuevo: 'pendiente_evaluacion',
+        evento_clave: `propuesta:${propuesta.id_propuesta}:v1:creada`,
+      },
+      tx,
+    );
+    return this.toOwnProposal(propuesta);
   }
 
   validateObjectiveFields(input: CrearPropuesta): void {

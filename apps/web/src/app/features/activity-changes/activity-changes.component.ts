@@ -1,9 +1,9 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import type { GestionActividad } from '@minka/contracts';
+import type { GestionActividad, PropuestaPropia } from '@minka/contracts';
 import { finalize } from 'rxjs';
 import { ActivityChangesApiService } from './activity-changes-api.service';
 
@@ -22,6 +22,31 @@ import { ActivityChangesApiService } from './activity-changes-api.service';
           <p role="status">Actividad cancelada.</p>
           <p>{{ current.motivo_cancelacion }}</p>
         } @else if (current.estado === 'publicada') {
+          @if (current.puede_reprogramar) {
+            <form class="proposal-form" [formGroup]="rescheduling" (ngSubmit)="reschedule(current.id_actividad)">
+              <h3>Solicitar reprogramación</h3>
+              <p>El nuevo horario se evalúa como otra propuesta. Las inscripciones actuales siguen en la actividad original.</p>
+              @if (scheduledProposal(); as proposal) {
+                <p role="status">Reprogramación enviada a evaluación.</p>
+                <a [routerLink]="['/mis-propuestas', proposal.id_propuesta]">Consultar reprogramación</a>
+              } @else {
+                <div class="form-field">
+                  <label for="reschedule-start">Nuevo inicio</label>
+                  <input id="reschedule-start" type="datetime-local" formControlName="inicio" />
+                </div>
+                <div class="form-field">
+                  <label for="reschedule-end">Nueva finalización</label>
+                  <input id="reschedule-end" type="datetime-local" formControlName="fin" />
+                </div>
+                <p class="form-help">Horario de Ecuador continental (UTC−5).</p>
+                <div class="form-field">
+                  <label for="reschedule-reason">Motivo de reprogramación</label>
+                  <textarea id="reschedule-reason" formControlName="motivo" maxlength="255"></textarea>
+                </div>
+                <button class="button-primary" [disabled]="rescheduling.invalid || saving()">Enviar a evaluación</button>
+              }
+            </form>
+          }
           <form class="proposal-form" (ngSubmit)="cancel(current.id_actividad)">
             <h3>Cancelar actividad</h3>
             <p>Se cancelarán las inscripciones sin penalización.</p>
@@ -43,6 +68,14 @@ export class ActivityChangesComponent {
   private readonly api = inject(ActivityChangesApiService);
   private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id') ?? '';
   readonly activity = signal<GestionActividad | null>(null);
+  private readonly fb = inject(FormBuilder);
+  private readonly rescheduleKey = crypto.randomUUID();
+  readonly scheduledProposal = signal<PropuestaPropia | null>(null);
+  readonly rescheduling = this.fb.nonNullable.group({
+    inicio: ['', Validators.required],
+    fin: ['', Validators.required],
+    motivo: ['', [Validators.required, Validators.maxLength(255), Validators.pattern(/\S/)]],
+  });
   readonly loading = signal(true);
   readonly saving = signal(false);
   readonly error = signal('');
@@ -58,6 +91,27 @@ export class ActivityChangesComponent {
       finalize(() => this.loading.set(false)),
     ).subscribe({
       next: (activity) => this.activity.set(activity),
+      error: (error: HttpErrorResponse) => this.handleError(error),
+    });
+  }
+
+  reschedule(id: string): void {
+    if (this.rescheduling.invalid || this.saving()) return;
+    const { inicio, fin, motivo } = this.rescheduling.getRawValue();
+    const start = Date.parse(`${inicio}-05:00`);
+    const end = Date.parse(`${fin}-05:00`);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start <= Date.now() || end <= start) {
+      this.error.set('Elige un horario futuro con finalización posterior al inicio.');
+      return;
+    }
+    this.saving.set(true);
+    this.error.set('');
+    this.api.reschedule(id, {
+      inicio_previsto: new Date(start).toISOString(),
+      fin_previsto: new Date(end).toISOString(),
+      motivo: motivo.trim(),
+    }, this.rescheduleKey).pipe(finalize(() => this.saving.set(false))).subscribe({
+      next: (proposal) => this.scheduledProposal.set(proposal),
       error: (error: HttpErrorResponse) => this.handleError(error),
     });
   }

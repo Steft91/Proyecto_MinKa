@@ -102,12 +102,21 @@ export interface ActividadPublica extends ContenidoActividadPublicada {
   cupos_disponibles: number;
 }
 
+export interface ReprogramarActividad {
+  inicio_previsto: string;
+  fin_previsto: string;
+  motivo: string;
+}
+
 export interface GestionActividad {
   id_actividad: string;
   id_propuesta: string;
   titulo: string;
   estado: "publicada" | "finalizada" | "cancelada";
   motivo_cancelacion: string | null;
+  puede_reprogramar: boolean;
+  inicio_previsto: string;
+  fin_previsto: string;
 }
 
 export interface FiltrosCatalogo {
