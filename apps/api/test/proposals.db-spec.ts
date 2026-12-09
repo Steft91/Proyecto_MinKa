@@ -16,6 +16,7 @@ import { EvaluationGateway } from '../src/modules/proposals/evaluation.gateway.j
 import { ProposalsService } from '../src/modules/proposals/proposals.service.js';
 import { AuditService } from '../src/modules/audit/audit.service.js';
 import { AdminReviewModule } from '../src/modules/admin-review/admin-review.module.js';
+import { ActivityLifecycleModule } from '../src/modules/activity-lifecycle/activity-lifecycle.module.js';
 import { CatalogModule } from '../src/modules/catalog/catalog.module.js';
 import { EvaluationResultsModule } from '../src/modules/evaluation-results/evaluation-results.module.js';
 import { EvaluationResultsService } from '../src/modules/evaluation-results/evaluation-results.service.js';
@@ -94,7 +95,7 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     process.env.MINKA_NEIGHBORHOOD_GEOJSON = geometryPath;
     delete process.env.MINKA_EVALUATION_URL;
     delete process.env.MINKA_EVALUATION_TOKEN;
-    for (const name of ['owner', 'other']) {
+    for (const name of ['owner', 'other', 'outsider']) {
       const usuario = await prisma.usuario.create({
         data: {
           google_subject: `prueba-${randomUUID()}`,
@@ -130,6 +131,7 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
         ProposalsModule,
         AdminReviewModule,
         CatalogModule,
+        ActivityLifecycleModule,
         EvaluationResultsModule,
       ],
     })
@@ -718,6 +720,38 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
       .set('x-test-user', 'owner').expect(200);
     expect(history.body.filter((entry: { accion: string }) => entry.accion === 'propuesta_editada'))
       .toMatchObject([{ version_propuesta: 1 }, { version_propuesta: 2 }]);
+  });
+
+  it('cancela con motivo, preserva inscripciones y notifica una sola vez sin penalización', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    await callback(outcome(id)).expect(201);
+    const activity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } });
+    const registration = await prisma.inscripcion.create({
+      data: { id_usuario: usuarios[1], id_actividad: activity.id_actividad, estado: 'pendiente_suspension' },
+    });
+    const cancel = (user: string, motivo: string) =>
+      request(app.getHttpServer()).post(`/api/v1/activities/${activity.id_actividad}/cancel`)
+        .set('x-test-user', user).send({ motivo });
+    const reason = 'El lugar dejó de estar disponible.';
+    try {
+      await cancel('outsider', reason).expect(403);
+      await cancel('owner', '   ').expect(400);
+      const results = await Promise.all([cancel('owner', reason), cancel('admin', reason)]);
+      expect(results.map(({ status }) => status)).toEqual([201, 201]);
+      await request(app.getHttpServer()).get(`/api/v1/activities/${activity.id_actividad}`).expect(404);
+      expect(await prisma.inscripcion.findUniqueOrThrow({
+        where: { id_inscripcion: registration.id_inscripcion },
+      })).toMatchObject({ estado: 'cancelada_actividad', motivo_cancelacion: reason, penalizacion_cancelacion_aplicada: false });
+      expect(await prisma.eventoNotificacion.count({
+        where: { evento_clave: `actividad:${activity.id_actividad}:cancelada:${usuarios[1]}` },
+      })).toBe(1);
+      expect(await prisma.registroAuditoria.count({
+        where: { identificador_afectado: activity.id_actividad, accion: 'actividad_cancelada' },
+      })).toBe(1);
+    } finally {
+      await prisma.inscripcion.delete({ where: { id_inscripcion: registration.id_inscripcion } });
+    }
   });
 
   it('protege el horario publicado y sus inscripciones de una edición directa', async () => {

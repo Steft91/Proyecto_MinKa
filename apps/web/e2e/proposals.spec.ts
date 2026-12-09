@@ -254,7 +254,9 @@ test('administración revisa, justifica y publica desde una pantalla móvil', as
   await page.screenshot({ path: testInfo.outputPath('revision-360.png'), fullPage: true });
   await page.getByRole('button', { name: 'Confirmar decisión' }).click();
   await expect(page.getByRole('heading', { name: 'Decisión registrada' })).toBeVisible();
-  await page.getByRole('link', { name: 'Ver actividad publicada' }).click();
+  const publishedLink = page.getByRole('link', { name: 'Ver actividad publicada' });
+  const publishedPath = await publishedLink.getAttribute('href');
+  await publishedLink.click();
   await expect(
     page.getByRole('heading', { name: 'Propuesta para revisión administrativa' }),
   ).toBeVisible();
@@ -276,6 +278,11 @@ test('administración revisa, justifica y publica desde una pantalla móvil', as
   const history = page.getByRole('region', { name: 'Historial de la propuesta' });
   await expect(history.getByText('Decisión administrativa')).toBeVisible();
   await expect(history.getByText('Actividad segura y coherente con el beneficio comunitario.')).toBeVisible();
+  await page.goto(`${publishedPath}/gestionar`);
+  await page.getByLabel('Motivo de cancelación').fill('El lugar dejó de estar disponible.');
+  await page.getByLabel('Confirmo la cancelación').check();
+  await page.getByRole('button', { name: 'Cancelar actividad' }).click();
+  await expect(page.getByText('Actividad cancelada.', { exact: true })).toBeVisible();
 });
 
 test('un ciudadano no accede a la revisión administrativa', async ({ page }) => {

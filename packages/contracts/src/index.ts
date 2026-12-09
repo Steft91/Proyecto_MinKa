@@ -102,6 +102,14 @@ export interface ActividadPublica extends ContenidoActividadPublicada {
   cupos_disponibles: number;
 }
 
+export interface GestionActividad {
+  id_actividad: string;
+  id_propuesta: string;
+  titulo: string;
+  estado: "publicada" | "finalizada" | "cancelada";
+  motivo_cancelacion: string | null;
+}
+
 export interface FiltrosCatalogo {
   category?: string;
   dateFrom?: string;

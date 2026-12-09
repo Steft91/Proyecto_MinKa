@@ -29,6 +29,11 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'actividades/:id/gestionar',
+    loadComponent: () =>
+      import('./features/activity-changes/activity-changes.component').then((m) => m.ActivityChangesComponent),
+  },
+  {
     path: 'actividades/:id',
     loadComponent: () =>
       import('./features/catalog/activity-detail.component').then((m) => m.ActivityDetailComponent),
