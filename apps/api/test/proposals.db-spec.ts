@@ -257,6 +257,9 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     await prisma.evaluacionIa.deleteMany({
       where: { id_propuesta: { in: ids } },
     });
+    await prisma.reasignacionActividad.deleteMany({
+      where: { actividad: { id_propuesta: { in: ids } } },
+    });
     await prisma.actividad.deleteMany({ where: { id_propuesta: { in: ids } } });
     await prisma.solicitudEvaluacion.deleteMany({
       where: { id_propuesta: { in: ids } },
@@ -293,6 +296,9 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
     });
     await prisma.evaluacionIa.deleteMany({
       where: { id_propuesta: { in: ids } },
+    });
+    await prisma.reasignacionActividad.deleteMany({
+      where: { actividad: { id_propuesta: { in: ids } } },
     });
     await prisma.actividad.deleteMany({ where: { id_propuesta: { in: ids } } });
     await prisma.solicitudEvaluacion.deleteMany({
@@ -720,6 +726,53 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
       .set('x-test-user', 'owner').expect(200);
     expect(history.body.filter((entry: { accion: string }) => entry.accion === 'propuesta_editada'))
       .toMatchObject([{ version_propuesta: 1 }, { version_propuesta: 2 }]);
+  });
+
+  it('reasigna solo con aceptación expresa y mantiene la actividad y sus inscritos', async () => {
+    const { body } = await crear().expect(201);
+    const id: string = body.id_propuesta;
+    await callback(outcome(id)).expect(201);
+    const activity = await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } });
+    const registration = await prisma.inscripcion.create({
+      data: { id_usuario: usuarios[1], id_actividad: activity.id_actividad },
+    });
+    const path = `/api/v1/admin/activities/${activity.id_actividad}/reassign`;
+    const propose = (user: string, candidate: string) => request(app.getHttpServer()).post(path)
+      .set('x-test-user', user).send({ id_candidato: candidate, motivo: 'El organizador está suspendido.' });
+    const candidate = usuarios[2];
+    try {
+      await propose('admin', candidate).expect(409);
+      await prisma.usuario.update({ where: { id_usuario: usuarios[0] }, data: { estado: 'suspendido' } });
+      await propose('outsider', candidate).expect(403);
+      await prisma.usuario.update({ where: { id_usuario: candidate }, data: { estrellas: 2.5 } });
+      await propose('admin', candidate).expect(403);
+      await prisma.usuario.update({ where: { id_usuario: candidate }, data: { estrellas: 5 } });
+      const first = await propose('admin', candidate).expect(201);
+      const responsePath = (requestId: string) => `/api/v1/reassignments/${requestId}/respond`;
+      const respond = (id: string, user: string, decision: string) => request(app.getHttpServer())
+        .post(responsePath(id)).set('x-test-user', user).send({ decision });
+      await respond(first.body.id_reasignacion, 'outsider', 'rechazar').expect(201);
+      const created = await propose('admin', candidate).expect(201);
+      const requestId: string = created.body.id_reasignacion;
+      expect(created.body.estado).toBe('pendiente');
+      const apply = () => request(app.getHttpServer())
+        .post(`/api/v1/admin/reassignments/${requestId}/execute`).set('x-test-user', 'admin');
+      await apply().expect(409);
+      await respond(requestId, 'admin', 'aceptar').expect(403);
+      await respond(requestId, 'outsider', 'aceptar').expect(201);
+      expect(await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } })).toEqual(activity);
+      const results = await Promise.all([apply(), apply()]);
+      expect(results.map((item) => item.status)).toEqual([201, 201]);
+      expect(await prisma.actividad.findUniqueOrThrow({ where: { id_propuesta: id } }))
+        .toEqual({ ...activity, id_organizador_actual: candidate });
+      expect(await prisma.inscripcion.findUniqueOrThrow({ where: { id_inscripcion: registration.id_inscripcion } }))
+        .toEqual(registration);
+      expect(await prisma.registroAuditoria.count({
+        where: { identificador_afectado: activity.id_actividad, accion: 'reasignacion_aplicada' },
+      })).toBe(1);
+    } finally {
+      await prisma.inscripcion.delete({ where: { id_inscripcion: registration.id_inscripcion } });
+    }
   });
 
   it('crea una reprogramación vinculada sin mover inscritos ni cambiar el horario original', async () => {

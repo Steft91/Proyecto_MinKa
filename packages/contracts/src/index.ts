@@ -108,6 +108,21 @@ export interface ReprogramarActividad {
   motivo: string;
 }
 
+export interface SolicitudReasignacion {
+  id_reasignacion: string;
+  id_actividad: string;
+  titulo: string;
+  id_candidato: string;
+  estado: "pendiente" | "aceptada" | "rechazada" | "aplicada";
+  motivo: string;
+}
+
+export interface PanelReasignacion {
+  solicitud: SolicitudReasignacion | null;
+  candidatos: { id_usuario: string; nombre: string }[];
+  admite_solicitud: boolean;
+}
+
 export interface GestionActividad {
   id_actividad: string;
   id_propuesta: string;
@@ -115,6 +130,7 @@ export interface GestionActividad {
   estado: "publicada" | "finalizada" | "cancelada";
   motivo_cancelacion: string | null;
   puede_reprogramar: boolean;
+  puede_administrar: boolean;
   inicio_previsto: string;
   fin_previsto: string;
 }

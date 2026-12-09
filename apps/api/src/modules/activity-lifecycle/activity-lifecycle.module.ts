@@ -8,6 +8,8 @@ import { IdentityModule } from '../identity/identity.module.js';
 import { NotificationEventsModule } from '../notification-events/notification-events.module.js';
 import { ProposalsModule } from '../proposals/proposals.module.js';
 import { MotivoActividadDto, ReprogramarActividadDto } from './activity-lifecycle.dto.js';
+import { ReassignmentController } from './reassignment.controller.js';
+import { ReassignmentService } from './reassignment.service.js';
 import { ActivityLifecycleService } from './activity-lifecycle.service.js';
 
 @Controller('activities')
@@ -38,7 +40,7 @@ class ActivityLifecycleController {
 
 @Module({
   imports: [PrismaModule, AccessControlModule, AuditModule, IdentityModule, NotificationEventsModule, ProposalsModule],
-  controllers: [ActivityLifecycleController],
-  providers: [ActivityLifecycleService],
+  controllers: [ActivityLifecycleController, ReassignmentController],
+  providers: [ActivityLifecycleService, ReassignmentService],
 })
 export class ActivityLifecycleModule {}

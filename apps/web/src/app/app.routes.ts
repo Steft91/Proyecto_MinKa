@@ -15,6 +15,11 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'mis-reasignaciones',
+    loadComponent: () => import('./features/activity-changes/reassignment-requests.component')
+      .then((m) => m.ReassignmentRequestsComponent),
+  },
+  {
     path: 'notificaciones',
     loadComponent: () =>
       import('./features/notifications/notifications-list.component').then(

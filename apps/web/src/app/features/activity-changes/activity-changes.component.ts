@@ -5,11 +5,12 @@ import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angu
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import type { GestionActividad, PropuestaPropia } from '@minka/contracts';
 import { finalize } from 'rxjs';
+import { AdminReassignmentComponent } from './admin-reassignment.component';
 import { ActivityChangesApiService } from './activity-changes-api.service';
 
 @Component({
   selector: 'app-activity-changes',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, AdminReassignmentComponent],
   template: `
     <section class="proposal-page">
       <a routerLink="/actividades" class="back-link">← Catálogo</a>
@@ -22,6 +23,9 @@ import { ActivityChangesApiService } from './activity-changes-api.service';
           <p role="status">Actividad cancelada.</p>
           <p>{{ current.motivo_cancelacion }}</p>
         } @else if (current.estado === 'publicada') {
+          @if (current.puede_administrar) {
+            <app-admin-reassignment [activityId]="current.id_actividad" />
+          }
           @if (current.puede_reprogramar) {
             <form class="proposal-form" [formGroup]="rescheduling" (ngSubmit)="reschedule(current.id_actividad)">
               <h3>Solicitar reprogramación</h3>
@@ -47,7 +51,7 @@ import { ActivityChangesApiService } from './activity-changes-api.service';
               }
             </form>
           }
-          <form class="proposal-form" (ngSubmit)="cancel(current.id_actividad)">
+          <form class="proposal-form" (submit)="$event.preventDefault(); cancel(current.id_actividad)">
             <h3>Cancelar actividad</h3>
             <p>Se cancelarán las inscripciones sin penalización.</p>
             <div class="form-field">

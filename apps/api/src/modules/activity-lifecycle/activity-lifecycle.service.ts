@@ -151,11 +151,11 @@ export class ActivityLifecycleService {
     sesion: SesionActual | undefined,
     id: string,
   ) {
+    await tx.$queryRaw`SELECT id_actividad FROM actividad WHERE id_actividad = ${id}::uuid FOR UPDATE`;
     if (sesion) {
       await tx.$queryRaw`SELECT id_usuario FROM usuario WHERE id_usuario = ${sesion.id_usuario}::uuid FOR NO KEY UPDATE`;
     }
     const actual = await this.proposals.getCurrentSession(sesion, tx);
-    await tx.$queryRaw`SELECT id_actividad FROM actividad WHERE id_actividad = ${id}::uuid FOR UPDATE`;
     const activity = await this.findActivity(tx, id);
     this.assertManager(actual, activity.id_organizador_actual);
     return { activity, actual };
@@ -200,6 +200,7 @@ export class ActivityLifecycleService {
       motivo_cancelacion: activity.motivo_cancelacion,
       puede_reprogramar: activity.estado === 'publicada' && session.id_usuario === activity.id_organizador_actual
         && this.access.canPropose(session),
+      puede_administrar: this.access.getPermissions(session).puede_administrar,
       inicio_previsto: content.inicio_previsto,
       fin_previsto: content.fin_previsto,
     };
