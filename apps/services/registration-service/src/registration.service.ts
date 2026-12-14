@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { PrismaService } from "./database/prisma.service.js";
@@ -13,12 +14,34 @@ import type {
 } from "./dto/projection.dto.js";
 import type { CancelRegistrationDto } from "./dto/cancel-registration.dto.js";
 import type { Prisma } from "./generated/prisma/client.js";
+import { readOfficialEligibility } from "./identity-eligibility.js";
 
 const ACTIVE_STATUS = "activa";
 const PENDING_SUSPENSION = "pendiente_suspension";
 const CANCELLED_BY_USER = "cancelada_ciudadano";
 const CANCELLED_BY_SUSPENSION = "cancelada_suspension";
 const LATE_CANCEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function isEligible(projection: UserEligibilityProjectionDto) {
+  return projection.cuenta_activa && projection.perfil_completo && projection.mayor_edad;
+}
+
+function sameEligibility(left: UserEligibilityProjectionDto, right: UserEligibilityProjectionDto) {
+  return left.version === right.version && left.cuenta_activa === right.cuenta_activa &&
+    left.perfil_completo === right.perfil_completo && left.mayor_edad === right.mayor_edad;
+}
+
+function assertCurrentEligibility(
+  official: UserEligibilityProjectionDto | undefined,
+  projection: UserEligibilityProjectionDto | null,
+) {
+  if (official && (!projection || !sameEligibility(projection, official))) {
+    throw new ServiceUnavailableException({
+      codigo: "ELEGIBILIDAD_PENDIENTE",
+      mensaje: "La elegibilidad aún no está sincronizada. Intenta de nuevo.",
+    });
+  }
+}
 
 @Injectable()
 export class RegistrationService {
@@ -141,11 +164,13 @@ export class RegistrationService {
     input: UserEligibilityProjectionDto,
   ) {
     return this.prisma.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`;
       await tx.$queryRaw`SELECT id_usuario FROM elegibilidad_usuario_proyeccion WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
       const existing = await tx.proyeccionElegibilidad.findUnique({
         where: { id_usuario: userId },
       });
       if (existing && input.version <= existing.version) {
+        if (sameEligibility(existing, input)) return existing;
         throw new ConflictException({
           codigo: "VERSION_CUENTA_OBSOLETA",
           mensaje: "La versión recibida no es más reciente.",
@@ -216,6 +241,10 @@ export class RegistrationService {
   }
 
   async create(userId: string, activityId: string) {
+    const official = await readOfficialEligibility(userId);
+    if (official && !isEligible(official)) {
+      throw new ForbiddenException({ codigo: "CUENTA_NO_ELEGIBLE", mensaje: "Tu cuenta debe estar activa, tener el perfil completo y ser mayor de edad para inscribirte." });
+    }
     return this.prisma.client.$transaction(async (tx) => {
       // Serialize reservations per activity so simultaneous requests cannot oversell capacity.
       await tx.$queryRaw`SELECT id_actividad FROM actividad_proyeccion WHERE id_actividad = ${activityId}::uuid FOR UPDATE`;
@@ -224,12 +253,8 @@ export class RegistrationService {
       const eligibility = await tx.proyeccionElegibilidad.findUnique({
         where: { id_usuario: userId },
       });
-      if (
-        !eligibility ||
-        !eligibility.cuenta_activa ||
-        !eligibility.perfil_completo ||
-        !eligibility.mayor_edad
-      ) {
+      assertCurrentEligibility(official, eligibility);
+      if (!eligibility || !isEligible(eligibility)) {
         throw new ForbiddenException({
           codigo: "CUENTA_NO_ELEGIBLE",
           mensaje:
@@ -329,6 +354,7 @@ export class RegistrationService {
     registrationId: string,
     input?: CancelRegistrationDto,
   ) {
+    const official = await readOfficialEligibility(userId);
     return this.prisma.client.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id_usuario FROM elegibilidad_usuario_proyeccion WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
       await tx.$queryRaw`SELECT id_inscripcion FROM inscripcion WHERE id_inscripcion = ${registrationId}::uuid FOR UPDATE`;
@@ -345,15 +371,12 @@ export class RegistrationService {
       const eligibility = await tx.proyeccionElegibilidad.findUnique({
         where: { id_usuario: userId },
       });
-      if (
-        !eligibility?.cuenta_activa ||
-        !eligibility.perfil_completo ||
-        !eligibility.mayor_edad
-      ) {
+      if ((official && !isEligible(official)) || !eligibility || !isEligible(eligibility)) {
         throw new ForbiddenException(
           "Tu cuenta debe estar activa, tener el perfil completo y ser mayor de edad para cancelar una inscripción.",
         );
       }
+      assertCurrentEligibility(official, eligibility);
       if (registration.estado !== ACTIVE_STATUS)
         throw new ConflictException("La inscripción ya no está activa.");
 

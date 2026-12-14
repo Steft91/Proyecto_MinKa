@@ -28,6 +28,11 @@ export class CompleteProfileDto {
   @IsString() @IsNotEmpty() @MaxLength(120) sector_residencia!: string;
 }
 
+export class AccountStateDto {
+  @IsIn(["activo", "suspendido"])
+  estado!: EstadoUsuario;
+}
+
 class LegacyProfileDto implements PerfilIdentidad {
   @IsOptional() @IsString() @MaxLength(120) nombres!: string | null;
   @IsOptional() @IsString() @MaxLength(120) apellidos!: string | null;

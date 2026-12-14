@@ -8,6 +8,7 @@ import { GoogleTokenVerifier } from "./google-token-verifier.js";
 import { GoogleSessionGuard } from "./google-session.guard.js";
 import { InternalRequestGuard } from "./internal-request.guard.js";
 import { IdentityService } from "./identity.service.js";
+import { EligibilityDeliveryService } from "./eligibility-delivery.service.js";
 
 @Module({
   imports: [PrismaModule],
@@ -22,6 +23,7 @@ import { IdentityService } from "./identity.service.js";
     GoogleSessionGuard,
     InternalRequestGuard,
     IdentityService,
+    EligibilityDeliveryService,
   ],
 })
 export class AppModule {}

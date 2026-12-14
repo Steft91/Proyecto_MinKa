@@ -8,12 +8,22 @@ import {
 import type {
   CuentaIdentidad,
   CuentaPreexistente,
+  EstadoUsuario,
   SesionActual,
+  UserEligibilityProjection,
 } from "@minka/contracts";
 import { PrismaService } from "./database/prisma.service.js";
 import { Prisma } from "./generated/prisma/client.js";
 import type { GoogleClaims } from "./google-token-verifier.js";
 import type { CompleteProfileDto } from "./dto.js";
+
+type EligibilityUser = {
+  id_usuario: string;
+  estado: EstadoUsuario;
+  perfil_completo: boolean;
+  version: number;
+  persona: { fecha_nacimiento: Date | null };
+};
 
 @Injectable()
 export class IdentityService {
@@ -83,7 +93,6 @@ export class IdentityService {
           update: {
             correo: claims.email,
             correo_verificado: claims.email_verified,
-            version: { increment: 1 },
           },
         });
         await tx.usuarioRol.upsert({
@@ -96,10 +105,12 @@ export class IdentityService {
           update: {},
           create: { id_usuario: account.id_usuario, id_rol: citizen.id_rol },
         });
-        return tx.usuario.findUniqueOrThrow({
+        const user = await tx.usuario.findUniqueOrThrow({
           where: { id_usuario: account.id_usuario },
           include: { persona: true, roles: { include: { rol: true } } },
         });
+        await this.queueEligibility(tx, user);
+        return user;
       })
       .catch((error: unknown) => {
         if (
@@ -121,7 +132,10 @@ export class IdentityService {
     return (await this.accountByGoogleSubject(subject)).sesion;
   }
 
-  async accountByGoogleSubject(subject: string): Promise<CuentaIdentidad> {
+  async accountByGoogleSubject(
+    subject: string,
+    includeInactive = false,
+  ): Promise<CuentaIdentidad> {
     const user = await this.prisma.client.usuario.findUnique({
       where: { google_subject: subject },
       include: { persona: true, roles: { include: { rol: true } } },
@@ -130,7 +144,7 @@ export class IdentityService {
       throw new NotFoundException(
         "La cuenta de Google aún no está registrada.",
       );
-    if (user.estado !== "activo")
+    if (user.estado !== "activo" && !includeInactive)
       throw new UnauthorizedException("La cuenta no está activa.");
     const { nombres, apellidos, fecha_nacimiento, sector_residencia } =
       user.persona;
@@ -161,31 +175,80 @@ export class IdentityService {
     );
     if (birth > cutoff)
       throw new ForbiddenException("La persona debe tener al menos 18 años.");
-    const user = await this.prisma.client.usuario.update({
-      where: { id_usuario: userId },
-      data: {
-        perfil_completo: true,
-        version: { increment: 1 },
-        persona: {
-          update: {
-            nombres: input.nombres.trim(),
-            apellidos: input.apellidos.trim(),
-            fecha_nacimiento: birth,
-            sector_residencia: input.sector_residencia.trim(),
+    const user = await this.prisma.client.$transaction(async (tx) => {
+      const [current] = await tx.$queryRaw<{ estado: EstadoUsuario }[]>`
+        SELECT estado FROM usuario WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
+      if (current?.estado !== "activo")
+        throw new UnauthorizedException("La cuenta no está activa.");
+      const saved = await tx.usuario.update({
+        where: { id_usuario: userId },
+        data: {
+          perfil_completo: true,
+          version: { increment: 1 },
+          persona: {
+            update: {
+              nombres: input.nombres.trim(),
+              apellidos: input.apellidos.trim(),
+              fecha_nacimiento: birth,
+              sector_residencia: input.sector_residencia.trim(),
+            },
           },
         },
-      },
-      include: { persona: true, roles: { include: { rol: true } } },
+        include: { persona: true, roles: { include: { rol: true } } },
+      });
+      await this.queueEligibility(tx, saved);
+      return saved;
     });
     return this.toSession(user);
   }
 
-  async eligibility(userId: string) {
-    const user = await this.prisma.client.usuario.findUnique({
+  async setState(
+    userId: string,
+    estado: EstadoUsuario,
+  ): Promise<UserEligibilityProjection> {
+    return this.prisma.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_usuario FROM usuario WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
+      const current = await this.findEligibilityUser(tx, userId);
+      if (current.estado === estado) return this.toEligibility(current);
+      const saved = await tx.usuario.update({
+        where: { id_usuario: userId },
+        data: { estado, version: { increment: 1 } },
+        include: { persona: true },
+      });
+      await this.queueEligibility(tx, saved);
+      return this.toEligibility(saved);
+    });
+  }
+
+  async eligibility(userId: string): Promise<UserEligibilityProjection> {
+    return this.toEligibility(
+      await this.findEligibilityUser(this.prisma.client, userId),
+    );
+  }
+
+  private async findEligibilityUser(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ) {
+    const user = await tx.usuario.findUnique({
       where: { id_usuario: userId },
       include: { persona: true },
     });
     if (!user) throw new NotFoundException("Usuario no encontrado.");
+    return user;
+  }
+
+  private async queueEligibility(
+    tx: Prisma.TransactionClient,
+    user: EligibilityUser,
+  ) {
+    await tx.entregaElegibilidad.createMany({
+      data: { id_usuario: user.id_usuario, ...this.toEligibility(user) },
+      skipDuplicates: true,
+    });
+  }
+
+  private toEligibility(user: EligibilityUser): UserEligibilityProjection {
     return {
       cuenta_activa: user.estado === "activo",
       perfil_completo: user.perfil_completo,

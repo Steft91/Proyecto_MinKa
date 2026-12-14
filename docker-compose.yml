@@ -34,6 +34,8 @@ services:
       PORT: 3011
       REGISTRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-minka}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/minka_registration?schema=public
       REGISTRATION_SERVICE_TOKEN: ${REGISTRATION_SERVICE_TOKEN:-}
+      IDENTITY_SERVICE_URL: http://identity-service:3010/api/v1
+      IDENTITY_SERVICE_TOKEN: ${IDENTITY_SERVICE_TOKEN:-}
     ports:
       - "127.0.0.1:3011:3011"
     depends_on:
@@ -62,6 +64,9 @@ services:
       IDENTITY_DATABASE_URL: postgresql://${POSTGRES_USER:-minka}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/minka_identity?schema=public
       IDENTITY_SERVICE_TOKEN: ${IDENTITY_SERVICE_TOKEN:-}
       IDENTITY_GATEWAY_ONLY: ${IDENTITY_GATEWAY_ONLY:-false}
+      IDENTITY_STATE_TOKEN: ${IDENTITY_STATE_TOKEN:-}
+      REGISTRATION_SERVICE_URL: http://registration-service:3011/api/v1
+      REGISTRATION_SERVICE_TOKEN: ${REGISTRATION_SERVICE_TOKEN:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     ports:
       - "127.0.0.1:3010:3010"

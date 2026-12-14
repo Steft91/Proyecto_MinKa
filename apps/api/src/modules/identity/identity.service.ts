@@ -67,9 +67,16 @@ export class IdentityService {
 
   async getSessionByGoogleSubject(subject: string): Promise<SesionActual> {
     if (this.identity.enabled()) {
-      return this.withIdentity(subject, () =>
-        this.identity.request(subject, encodeURIComponent(subject), 'GET'),
+      const session = await this.withIdentity(subject, () =>
+        this.identity.request(
+          subject,
+          `${encodeURIComponent(subject)}?includeInactive=true`,
+          'GET',
+        ),
       );
+      if (session.estado !== 'activo')
+        throw new UnauthorizedException('La cuenta no está activa.');
+      return session;
     }
     const user = await this.prisma.client.usuario.findUnique({
       where: { google_subject: subject },
@@ -175,13 +182,11 @@ export class IdentityService {
             'El UUID de Identidad no coincide con la cuenta local.',
           );
         }
-        if (existing?.estado === 'suspendido') {
-          throw new UnauthorizedException('La cuenta no está activa.');
-        }
         const data = {
           correo: sesion.correo,
           correo_verificado: sesion.correo_verificado,
           perfil_completo: sesion.perfil_completo,
+          estado: sesion.estado,
         };
         const person = {
           ...perfil,

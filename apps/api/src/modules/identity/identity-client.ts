@@ -70,7 +70,7 @@ export class IdentityClient {
     if (
       !account.perfil ||
       typeof account.sesion.perfil_completo !== 'boolean' ||
-      account.sesion.estado !== 'activo' ||
+      !['activo', 'suspendido'].includes(account.sesion.estado) ||
       account.sesion.correo_verificado !== true ||
       typeof account.sesion.correo !== 'string' ||
       typeof account.sesion.mayor_edad !== 'boolean'

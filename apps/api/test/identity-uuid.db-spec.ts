@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import type { UserEligibilityProjection } from '@minka/contracts';
 import request from 'supertest';
 import { configureApp } from '../src/configure-app.js';
 import { createPrismaClient } from '../src/database/prisma-client.js';
@@ -14,6 +16,12 @@ describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
     const prisma = createPrismaClient();
     const subjects: string[] = [];
     const url = process.env.S3_TEST_IDENTITY_URL;
+    const registrationUrl = process.env.S3_TEST_ELIGIBILITY_REGISTRATION_URL;
+    const proxyPort = Number(process.env.S3_TEST_ELIGIBILITY_PROXY_PORT);
+    let proxy: Server | undefined;
+    let rejectDelivery = false;
+    const rejectedDeliveries = new Set<string>();
+    const delivered = new Map<string, number>();
     let app: INestApplication;
     const registrations = vi.fn(async () => []);
     const subject = () => {
@@ -47,6 +55,47 @@ describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
     };
 
     beforeAll(async () => {
+      if (registrationUrl && proxyPort) {
+        proxy = createServer(async (incoming, outgoing) => {
+          try {
+            const chunks: Buffer[] = [];
+            for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
+            if (rejectDelivery) {
+              rejectedDeliveries.add(incoming.url ?? '');
+              outgoing.writeHead(503).end();
+              return;
+            }
+            const body = Buffer.concat(chunks).toString('utf8');
+            const path = incoming.url ?? '';
+            const reply = await fetch(
+              `${registrationUrl}${path.replace(/^\/api\/v1/, '')}`,
+              {
+                method: 'PUT',
+                body,
+                headers: {
+                  'content-type': 'application/json',
+                  'x-minka-internal-token': String(
+                    incoming.headers['x-minka-internal-token'] ?? '',
+                  ),
+                },
+              },
+            );
+            if (reply.ok)
+              delivered.set(
+                path,
+                (JSON.parse(body) as UserEligibilityProjection).version,
+              );
+            outgoing
+              .writeHead(reply.status, { 'content-type': 'application/json' })
+              .end(await reply.text());
+          } catch {
+            outgoing.writeHead(503).end();
+          }
+        });
+        await new Promise<void>((resolve, reject) => {
+          proxy!.once('error', reject).listen(proxyPort, '127.0.0.1', resolve);
+        });
+      }
       vi.stubEnv('IDENTITY_SERVICE_URL', url);
       const module = await Test.createTestingModule({
         imports: [RegistrationGatewayModule],
@@ -91,6 +140,8 @@ describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
           });
         });
       } finally {
+        if (proxy)
+          await new Promise<void>((resolve) => proxy!.close(() => resolve()));
         await app?.close();
         await prisma.$disconnect();
         vi.unstubAllEnvs();
@@ -292,6 +343,177 @@ describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
       });
       expect(response.status).toBe(403);
     });
+
+    it.skipIf(!registrationUrl || !proxyPort)(
+      'entrega elegibilidad real, conserva el UUID y se recupera de un fallo temporal',
+      async () => {
+        const sub = subject();
+        const legacy = await prisma.usuario.create({
+          data: {
+            google_subject: sub,
+            correo: claims(sub).email,
+            correo_verificado: true,
+            perfil_completo: false,
+            persona: { create: {} },
+          },
+        });
+        const id = legacy.id_usuario;
+        const path = `/internal/accounts/${id}/eligibility`;
+        const deliveryPath = `/api/v1${path}`;
+        const registrationHeaders = {
+          'content-type': 'application/json',
+          'x-minka-internal-token':
+            process.env.REGISTRATION_SERVICE_TOKEN ?? '',
+          'x-minka-user-id': id,
+        };
+        const registration = (target: string, method = 'GET', body?: object) =>
+          fetch(`${registrationUrl}${target}`, {
+            method,
+            body: body ? JSON.stringify(body) : undefined,
+            headers: registrationHeaders,
+          });
+        const official = async () => {
+          const response = await fetch(
+            `${url}/internal/users/${id}/eligibility`,
+            { headers: headers() },
+          );
+          expect(response.status).toBe(200);
+          return (await response.json()) as UserEligibilityProjection;
+        };
+        const auth = { Authorization: `Bearer ${sub}` };
+        const activityId = randomUUID();
+        const reserve = () =>
+          registration(`/activities/${activityId}/registrations`, 'POST');
+        const state = (estado: string, withPermission = true) =>
+          fetch(`${url}/internal/users/${id}/state`, {
+            method: 'PUT',
+            body: JSON.stringify({ estado }),
+            headers: {
+              ...headers(),
+              ...(withPermission
+                ? {
+                    'x-minka-state-token':
+                      process.env.IDENTITY_STATE_TOKEN ?? '',
+                  }
+                : {}),
+            },
+          });
+        const waitFor = (version: number) =>
+          expect
+            .poll(() => delivered.get(deliveryPath), { timeout: 8500 })
+            .toBe(version);
+        expect((await login(sub).expect(201)).body.id_usuario).toBe(id);
+        const initial = await official();
+        expect(initial).toMatchObject({
+          cuenta_activa: true,
+          perfil_completo: false,
+          mayor_edad: false,
+        });
+        await waitFor(initial.version);
+        expect((await reserve()).status).toBe(403);
+        expect(
+          (
+            await registration(
+              `/internal/activities/${activityId}/capacity`,
+              'PUT',
+              {
+                titulo: 'Prueba elegibilidad',
+                inicio: new Date(Date.now() + 3 * 86400000).toISOString(),
+                cupo_maximo: 5,
+                publicada: true,
+                version: 1,
+              },
+            )
+          ).status,
+        ).toBe(200);
+        rejectDelivery = true;
+        try {
+          await request(app.getHttpServer())
+            .patch('/api/v1/profile/me')
+            .set(auth)
+            .send(profile)
+            .expect(200);
+          const updated = await official();
+          expect(updated).toMatchObject({
+            perfil_completo: true,
+            mayor_edad: true,
+            version: initial.version + 1,
+          });
+          expect((await reserve()).status).toBe(503);
+          await expect
+            .poll(() => rejectedDeliveries.has(deliveryPath), { timeout: 3000 })
+            .toBe(true);
+          expect(delivered.get(deliveryPath)).toBe(initial.version);
+        } finally {
+          rejectDelivery = false;
+        }
+        const active = await official();
+        await waitFor(active.version);
+        const reserved = await reserve();
+        expect(reserved.status).toBe(201);
+        const booking = await reserved.json();
+        expect(booking).toMatchObject({
+          id_usuario: id,
+          estado: 'activa',
+        });
+        const duplicate = await registration(path, 'PUT', active);
+        expect(duplicate.status).toBe(200);
+        expect(await duplicate.json()).toMatchObject({
+          ...active,
+          id_usuario: id,
+        });
+        expect((await registration(path, 'PUT', initial)).status).toBe(409);
+        expect(
+          (await registration(path, 'PUT', { ...active, cuenta_activa: false }))
+            .status,
+        ).toBe(409);
+        expect(
+          (await fetch(`${registrationUrl}${path}`, { method: 'PUT' })).status,
+        ).toBe(401);
+        expect((await state('suspendido', false)).status).toBe(401);
+        expect((await state('suspendido')).status).toBe(200);
+        const suspended = await official();
+        expect(suspended).toMatchObject({
+          cuenta_activa: false,
+          version: active.version + 1,
+        });
+        expect((await state('suspendido')).status).toBe(200);
+        expect(await official()).toEqual(suspended);
+        expect((await reserve()).status).toBe(403);
+        expect(
+          (
+            await registration(
+              `/registrations/${booking.id_inscripcion}`,
+              'DELETE',
+            )
+          ).status,
+        ).toBe(403);
+        await request(app.getHttpServer())
+          .get('/api/v1/auth/me')
+          .set(auth)
+          .expect(401);
+        expect(
+          await prisma.usuario.findUnique({ where: { id_usuario: id } }),
+        ).toMatchObject({ estado: 'suspendido' });
+        await waitFor(suspended.version);
+        expect(
+          await (await registration('/registrations/me')).json(),
+        ).toMatchObject([{ estado: 'pendiente_suspension' }]);
+        expect((await state('activo')).status).toBe(200);
+        await waitFor(suspended.version + 1);
+        expect(
+          await (await registration('/registrations/me')).json(),
+        ).toMatchObject([{ estado: 'activa' }]);
+        await request(app.getHttpServer())
+          .get('/api/v1/auth/me')
+          .set(auth)
+          .expect(200)
+          .expect(({ body }) =>
+            expect(body).toMatchObject({ id_usuario: id, estado: 'activo' }),
+          );
+      },
+      25000,
+    );
 
     it('conserva la suspensión histórica al adoptar el UUID', async () => {
       const sub = subject();

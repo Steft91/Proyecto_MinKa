@@ -56,6 +56,20 @@ model Rol {
   @@map("rol")
 }
 
+model EntregaElegibilidad {
+  id_usuario      String    @db.Uuid
+  version         Int
+  cuenta_activa   Boolean
+  perfil_completo Boolean
+  mayor_edad      Boolean
+  reintentar_en   DateTime  @default(now()) @db.Timestamptz(3)
+  entregada_en    DateTime? @db.Timestamptz(3)
+
+  @@id([id_usuario, version])
+  @@index([entregada_en, reintentar_en])
+  @@map("entrega_elegibilidad")
+}
+
 model UsuarioRol {
   id_usuario_rol String   @id @default(uuid()) @db.Uuid
   id_usuario     String   @db.Uuid
