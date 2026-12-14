@@ -1,11 +1,17 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
 } from "@nestjs/common";
-import type { SesionActual } from "@minka/contracts";
+import type {
+  CuentaIdentidad,
+  CuentaPreexistente,
+  SesionActual,
+} from "@minka/contracts";
 import { PrismaService } from "./database/prisma.service.js";
+import { Prisma } from "./generated/prisma/client.js";
 import type { GoogleClaims } from "./google-token-verifier.js";
 import type { CompleteProfileDto } from "./dto.js";
 
@@ -13,53 +19,109 @@ import type { CompleteProfileDto } from "./dto.js";
 export class IdentityService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async login(claims: GoogleClaims): Promise<SesionActual> {
-    const user = await this.prisma.client.$transaction(async (tx) => {
-      const citizen = await tx.rol.upsert({
-        where: { nombre: "ciudadano" },
-        update: {},
-        create: { nombre: "ciudadano" },
-      });
-      const account = await tx.usuario.upsert({
-        where: { google_subject: claims.sub },
-        create: {
-          google_subject: claims.sub,
-          correo: claims.email,
-          correo_verificado: claims.email_verified,
-          persona: {
-            create: {
-              nombres: claims.given_name ?? claims.name,
-              apellidos: claims.family_name,
+  async login(
+    claims: GoogleClaims,
+    legacy?: CuentaPreexistente,
+  ): Promise<SesionActual> {
+    const user = await this.prisma.client
+      .$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${claims.sub}, 0))`;
+        if (legacy) {
+          const matches = await tx.usuario.findMany({
+            where: {
+              OR: [
+                { google_subject: claims.sub },
+                { id_usuario: legacy.id_usuario },
+              ],
+            },
+          });
+          if (
+            matches.some(
+              (account) =>
+                account.id_usuario !== legacy.id_usuario ||
+                account.google_subject !== claims.sub,
+            )
+          ) {
+            throw new ConflictException(
+              "El UUID histórico no coincide con la cuenta de Identidad.",
+            );
+          }
+        }
+        await tx.rol.createMany({
+          data: [{ nombre: "ciudadano" }],
+          skipDuplicates: true,
+        });
+        const citizen = await tx.rol.findUniqueOrThrow({
+          where: { nombre: "ciudadano" },
+        });
+        const account = await tx.usuario.upsert({
+          where: { google_subject: claims.sub },
+          create: {
+            ...(legacy
+              ? {
+                  id_usuario: legacy.id_usuario,
+                  perfil_completo: legacy.perfil_completo,
+                  estado: legacy.estado,
+                }
+              : {}),
+            google_subject: claims.sub,
+            correo: claims.email,
+            correo_verificado: claims.email_verified,
+            persona: {
+              create: {
+                nombres: legacy
+                  ? legacy.perfil.nombres
+                  : (claims.given_name ?? claims.name),
+                apellidos: legacy
+                  ? legacy.perfil.apellidos
+                  : claims.family_name,
+                fecha_nacimiento: legacy?.perfil.fecha_nacimiento,
+                sector_residencia: legacy?.perfil.sector_residencia,
+              },
             },
           },
-        },
-        update: {
-          correo: claims.email,
-          correo_verificado: claims.email_verified,
-          version: { increment: 1 },
-        },
-      });
-      await tx.usuarioRol.upsert({
-        where: {
-          id_usuario_id_rol: {
-            id_usuario: account.id_usuario,
-            id_rol: citizen.id_rol,
+          update: {
+            correo: claims.email,
+            correo_verificado: claims.email_verified,
+            version: { increment: 1 },
           },
-        },
-        update: {},
-        create: { id_usuario: account.id_usuario, id_rol: citizen.id_rol },
+        });
+        await tx.usuarioRol.upsert({
+          where: {
+            id_usuario_id_rol: {
+              id_usuario: account.id_usuario,
+              id_rol: citizen.id_rol,
+            },
+          },
+          update: {},
+          create: { id_usuario: account.id_usuario, id_rol: citizen.id_rol },
+        });
+        return tx.usuario.findUniqueOrThrow({
+          where: { id_usuario: account.id_usuario },
+          include: { persona: true, roles: { include: { rol: true } } },
+        });
+      })
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        ) {
+          throw new ConflictException(
+            "El UUID o la cuenta de Google ya están vinculados.",
+          );
+        }
+        throw error;
       });
-      return tx.usuario.findUniqueOrThrow({
-        where: { id_usuario: account.id_usuario },
-        include: { persona: true, roles: { include: { rol: true } } },
-      });
-    });
     if (user.estado !== "activo")
       throw new UnauthorizedException("La cuenta no está activa.");
     return this.toSession(user);
   }
 
   async byGoogleSubject(subject: string): Promise<SesionActual> {
+    return (await this.accountByGoogleSubject(subject)).sesion;
+  }
+
+  async accountByGoogleSubject(subject: string): Promise<CuentaIdentidad> {
     const user = await this.prisma.client.usuario.findUnique({
       where: { google_subject: subject },
       include: { persona: true, roles: { include: { rol: true } } },
@@ -70,7 +132,18 @@ export class IdentityService {
       );
     if (user.estado !== "activo")
       throw new UnauthorizedException("La cuenta no está activa.");
-    return this.toSession(user);
+    const { nombres, apellidos, fecha_nacimiento, sector_residencia } =
+      user.persona;
+    return {
+      google_subject: user.google_subject,
+      sesion: this.toSession(user),
+      perfil: {
+        nombres,
+        apellidos,
+        fecha_nacimiento: fecha_nacimiento?.toISOString() ?? null,
+        sector_residencia,
+      },
+    };
   }
 
   async complete(

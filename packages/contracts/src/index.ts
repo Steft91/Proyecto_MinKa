@@ -17,6 +17,26 @@ export interface SesionActual {
   estrellas: number;
 }
 
+export interface PerfilIdentidad {
+  nombres: string | null;
+  apellidos: string | null;
+  fecha_nacimiento: string | null;
+  sector_residencia: string | null;
+}
+
+export interface CuentaIdentidad {
+  google_subject: string;
+  sesion: SesionActual;
+  perfil: PerfilIdentidad;
+}
+
+export interface CuentaPreexistente {
+  id_usuario: string;
+  perfil_completo: boolean;
+  estado: EstadoUsuario;
+  perfil: PerfilIdentidad;
+}
+
 /** @deprecated Usar SesionActual en las nuevas funcionalidades. */
 export interface UsuarioResumen {
   id: string;

@@ -61,6 +61,7 @@ services:
       PORT: 3010
       IDENTITY_DATABASE_URL: postgresql://${POSTGRES_USER:-minka}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/minka_identity?schema=public
       IDENTITY_SERVICE_TOKEN: ${IDENTITY_SERVICE_TOKEN:-}
+      IDENTITY_GATEWAY_ONLY: ${IDENTITY_GATEWAY_ONLY:-false}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     ports:
       - "127.0.0.1:3010:3010"
