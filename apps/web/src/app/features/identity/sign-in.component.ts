@@ -10,7 +10,7 @@ interface GoogleSignIn {
     client_id: string;
     callback: (response: { credential: string }) => void;
   }): void;
-  renderButton(element: HTMLElement, options: { theme: 'outline'; size: 'large' }): void;
+  renderButton(element: HTMLElement, options: { theme: 'outline'; size: 'large'; width: string; locale: string }): void;
   disableAutoSelect(): void;
 }
 
@@ -47,32 +47,60 @@ let initializedClient: string | undefined;
   selector: 'app-sign-in',
   imports: [RouterLink],
   template: `
-    <section class="proposal-page">
-      <h1>Mi cuenta</h1>
-      @if (restrictedAccess && auth.session() && !auth.canAdminister()) {
-        <p role="alert">Esta sección requiere una cuenta administradora.</p>
-      }
-      @if (auth.session(); as session) {
-        <p>{{ session.correo }}</p>
-        <p>
-          @if (!session.perfil_completo) {
-            <a routerLink="/perfil/completar">Completar perfil</a>
-          } @else {
-            <a routerLink="/mis-propuestas">Mis propuestas</a>
+    <section class="proposal-page account-page" aria-labelledby="account-title">
+      <header class="proposal-heading">
+        <h1 id="account-title">Mi cuenta</h1>
+        @if (!auth.session()) {
+          <p>Inicia sesión para participar en las actividades de Minka y consultar tus propuestas.</p>
+        }
+      </header>
+      <div class="detail-facts">
+        @if (restrictedAccess && auth.session() && !auth.canAdminister()) {
+          <p class="notice notice-error" role="alert">Esta sección requiere una cuenta administradora.</p>
+        }
+        @if (auth.session(); as session) {
+          <h2>Sesión iniciada</h2>
+          <p class="account-email">{{ session.correo }}</p>
+          <div class="form-actions account-actions">
+            @if (!session.perfil_completo) {
+              <a class="detail-link" routerLink="/perfil/completar">Completar perfil</a>
+            } @else {
+              <a class="detail-link" routerLink="/mis-propuestas">Mis propuestas</a>
+            }
+            <button class="button-primary" type="button" (click)="logout()">Cerrar sesión</button>
+          </div>
+        }
+        <div [hidden]="!!auth.session()">
+          <h2>Inicia sesión con Google</h2>
+          @if (auth.expired()) {
+            <p class="notice" role="status">Tu sesión ya no es válida. Inicia sesión de nuevo.</p>
           }
-        </p>
-        <button class="button-primary" type="button" (click)="logout()">Cerrar sesión</button>
-      }
-      <div #googleButton [hidden]="!!auth.session()"></div>
-      @if (auth.expired() || message()) {
-        <p role="status">{{ auth.expired() ? 'Tu sesión ya no es válida. Inicia sesión de nuevo.' : message() }}</p>
-      }
+          <div class="google-slot" [attr.aria-busy]="loadingButton()">
+            <div #googleButton class="google-button"></div>
+            @if (loadingButton()) {
+              <span class="google-placeholder" aria-hidden="true"></span>
+            }
+          </div>
+          <p class="form-help google-status" role="status">{{ message() }}</p>
+        </div>
+      </div>
     </section>
+  `,
+  styles: `
+    .account-page { max-width: 620px; }
+    .detail-facts h2 { margin-bottom: 12px; }
+    .account-email { overflow-wrap: anywhere; }
+    .account-actions { flex-wrap: wrap; }
+    .google-slot { display: grid; align-items: center; width: min(100%, 220px); min-height: 44px; }
+    .google-slot > * { grid-area: 1 / 1; }
+    .google-placeholder { height: 40px; border-radius: 5px; background: #eef3e9; }
+    .google-status { min-height: 1.65em; margin: 8px 0 0; }
   `,
 })
 export class SignInComponent implements AfterViewInit {
   protected readonly auth = inject(AuthSessionService);
-  protected readonly message = signal('');
+  protected readonly message = signal('Cargando inicio de sesión…');
+  protected readonly loadingButton = signal(true);
   protected readonly restrictedAccess = inject(ActivatedRoute).snapshot.queryParamMap.get('acceso') === 'administracion';
   private readonly button = viewChild.required<ElementRef<HTMLElement>>('googleButton');
   private readonly router = inject(Router);
@@ -105,6 +133,7 @@ export class SignInComponent implements AfterViewInit {
   }
 
   private async renderButton(): Promise<void> {
+    this.loadingButton.set(true);
     this.message.set('Cargando inicio de sesión…');
     try {
       const { clientId } = await firstValueFrom(
@@ -126,10 +155,18 @@ export class SignInComponent implements AfterViewInit {
         initializedClient = clientId;
       }
       this.button().nativeElement.replaceChildren();
-      sdk.renderButton(this.button().nativeElement, { theme: 'outline', size: 'large' });
+      const element = this.button().nativeElement;
+      sdk.renderButton(element, {
+        theme: 'outline',
+        size: 'large',
+        width: String(Math.min(220, element.clientWidth || 220)),
+        locale: 'es',
+      });
       this.message.set('');
     } catch {
       if (!this.destroy.destroyed) this.message.set('No se pudo cargar el inicio de sesión con Google.');
+    } finally {
+      if (!this.destroy.destroyed) this.loadingButton.set(false);
     }
   }
 }
