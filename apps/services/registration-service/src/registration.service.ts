@@ -14,26 +14,32 @@ import type {
 } from "./dto/projection.dto.js";
 import type { CancelRegistrationDto } from "./dto/cancel-registration.dto.js";
 import type { Prisma } from "./generated/prisma/client.js";
-import { readOfficialEligibility } from "./identity-eligibility.js";
+import { readOfficialEligibility, readOfficialStateAt } from "./identity-eligibility.js";
+import { randomUUID } from "node:crypto";
 
 const ACTIVE_STATUS = "activa";
 const PENDING_SUSPENSION = "pendiente_suspension";
 const CANCELLED_BY_USER = "cancelada_ciudadano";
 const CANCELLED_BY_SUSPENSION = "cancelada_suspension";
 const LATE_CANCEL_WINDOW_MS = 24 * 60 * 60 * 1000;
+type Eligibility = Omit<UserEligibilityProjectionDto, "estado_desde">;
 
-function isEligible(projection: UserEligibilityProjectionDto) {
+export function withinLateCancellationWindow(startsAt: Date, now: Date) {
+  return startsAt.getTime() - now.getTime() <= LATE_CANCEL_WINDOW_MS;
+}
+
+function isEligible(projection: Eligibility) {
   return projection.cuenta_activa && projection.perfil_completo && projection.mayor_edad;
 }
 
-function sameEligibility(left: UserEligibilityProjectionDto, right: UserEligibilityProjectionDto) {
+function sameEligibility(left: Eligibility, right: Eligibility) {
   return left.version === right.version && left.cuenta_activa === right.cuenta_activa &&
     left.perfil_completo === right.perfil_completo && left.mayor_edad === right.mayor_edad;
 }
 
 function assertCurrentEligibility(
   official: UserEligibilityProjectionDto | undefined,
-  projection: UserEligibilityProjectionDto | null,
+  projection: Eligibility | null,
 ) {
   if (official && (!projection || !sameEligibility(projection, official))) {
     throw new ServiceUnavailableException({
@@ -170,10 +176,23 @@ export class RegistrationService {
         where: { id_usuario: userId },
       });
       if (existing && input.version <= existing.version) {
-        if (sameEligibility(existing, input)) return existing;
+        if (sameEligibility(existing, input)) {
+          if (input.estado_desde && !existing.estado_desde) {
+            return tx.proyeccionElegibilidad.update({
+              where: { id_usuario: userId }, data: { estado_desde: new Date(input.estado_desde) },
+            });
+          }
+          if (!input.estado_desde || existing.estado_desde?.getTime() === Date.parse(input.estado_desde)) return existing;
+        }
         throw new ConflictException({
           codigo: "VERSION_CUENTA_OBSOLETA",
           mensaje: "La versión recibida no es más reciente.",
+        });
+      }
+      if (existing && input.estado_desde && input.version > existing.version + 1) {
+        throw new ConflictException({
+          codigo: "VERSION_CUENTA_INTERMEDIA_PENDIENTE",
+          mensaje: "La actualización anterior de Identidad aún no llegó.",
         });
       }
       const data = {
@@ -181,6 +200,8 @@ export class RegistrationService {
         perfil_completo: input.perfil_completo,
         mayor_edad: input.mayor_edad,
         version: input.version,
+        estado_desde: input.estado_desde ? new Date(input.estado_desde)
+          : existing?.cuenta_activa === input.cuenta_activa ? existing.estado_desde : null,
       };
       const projection = existing
         ? tx.proyeccionElegibilidad.update({
@@ -200,7 +221,7 @@ export class RegistrationService {
         for (const registration of registrations) {
           await tx.inscripcion.update({
             where: { id_inscripcion: registration.id_inscripcion },
-            data: { estado: PENDING_SUSPENSION },
+            data: { estado: PENDING_SUSPENSION, suspension_version: input.version, suspension_desde: data.estado_desde },
           });
           await tx.eventoOutbox.create({
             data: {
@@ -212,17 +233,18 @@ export class RegistrationService {
                 userId,
                 activityId: registration.id_actividad,
                 accountVersion: input.version,
+                effectiveAt: data.estado_desde?.toISOString() ?? null,
               } as Prisma.InputJsonValue,
             },
           });
         }
       } else if (!existing?.cuenta_activa) {
-        const cutoff = new Date(Date.now() + LATE_CANCEL_WINDOW_MS);
+        const cutoff = new Date((data.estado_desde?.getTime() ?? Date.now()) + LATE_CANCEL_WINDOW_MS);
         const registrations = await tx.inscripcion.findMany({
           where: {
             id_usuario: userId,
             estado: PENDING_SUSPENSION,
-            actividad: { inicio: { gt: cutoff } },
+            actividad: { inicio: { gte: cutoff }, publicada: true },
           },
           select: { id_inscripcion: true },
         });
@@ -232,7 +254,14 @@ export class RegistrationService {
               id_inscripcion: registration.id_inscripcion,
               estado: PENDING_SUSPENSION,
             },
-            data: { estado: ACTIVE_STATUS },
+            data: { estado: ACTIVE_STATUS, suspension_version: null, suspension_desde: null },
+          });
+          await tx.eventoOutbox.create({
+            data: {
+              evento_clave: `registration:${registration.id_inscripcion}:reactivated:${input.version}`,
+              tipo_evento: "RegistrationReactivated.v1", id_agregado: registration.id_inscripcion,
+              payload_json: { registrationId: registration.id_inscripcion, userId, accountVersion: input.version, effectiveAt: data.estado_desde?.toISOString() ?? null },
+            },
           });
         }
       }
@@ -319,6 +348,8 @@ export class RegistrationService {
               cancelada_en: null,
               motivo_cancelacion: null,
               penalizacion_pendiente: false,
+              suspension_version: null,
+              suspension_desde: null,
             },
           })
         : await tx.inscripcion.create({
@@ -327,8 +358,9 @@ export class RegistrationService {
 
       await tx.eventoOutbox.create({
         data: {
-          evento_clave: `registration:${registration.id_inscripcion}:created:${now.toISOString()}`,
+          evento_clave: `registration:${registration.id_inscripcion}:created:${randomUUID()}`,
           tipo_evento: "RegistrationCreated.v1",
+          ocurrido_en: now,
           id_agregado: registration.id_inscripcion,
           payload_json: {
             registrationId: registration.id_inscripcion,
@@ -381,33 +413,33 @@ export class RegistrationService {
         throw new ConflictException("La inscripción ya no está activa.");
 
       const now = new Date();
-      const late =
-        registration.actividad.inicio.getTime() - now.getTime() <=
-        LATE_CANCEL_WINDOW_MS;
+      const late = withinLateCancellationWindow(registration.actividad.inicio, now);
       const updated = await tx.inscripcion.update({
         where: { id_inscripcion: registrationId },
         data: {
           estado: CANCELLED_BY_USER,
           cancelada_en: now,
           motivo_cancelacion: input?.motivo?.trim() || null,
-          penalizacion_pendiente: late,
+          penalizacion_pendiente: late && !registration.penalizacion_confirmada_en,
         },
       });
       await tx.eventoOutbox.create({
         data: {
-          evento_clave: `registration:${registrationId}:cancelled:${now.toISOString()}`,
+          evento_clave: `registration:${registrationId}:cancelled:${randomUUID()}`,
           tipo_evento: "RegistrationCancelled.v1",
+          ocurrido_en: now,
           id_agregado: registrationId,
           payload_json: {
             registrationId,
             userId,
             activityId: registration.id_actividad,
             lateCancellation: late,
+            activityStartsAt: registration.actividad.inicio.toISOString(),
             reason: input?.motivo?.trim() || null,
           },
         },
       });
-      return { ...updated, penalizacion_pendiente: late };
+      return updated;
     });
   }
 
@@ -417,12 +449,22 @@ export class RegistrationService {
         estado: PENDING_SUSPENSION,
         actividad: { inicio: { lte: cutoff } },
       },
-      select: { id_inscripcion: true },
+      select: { id_inscripcion: true, id_usuario: true, suspension_version: true, suspension_desde: true,
+        actividad: { select: { inicio: true } } },
       take: 100,
       orderBy: { id_inscripcion: "asc" },
     });
     let released = 0;
     for (const candidate of due) {
+      const deadline = candidate.actividad.inicio.getTime() - LATE_CANCEL_WINDOW_MS;
+      const effective = new Date(Math.max(deadline, candidate.suspension_desde?.getTime() ?? deadline));
+      if (effective > new Date()) continue;
+      try {
+        if (await readOfficialStateAt(candidate.id_usuario, effective) === true) continue;
+      } catch {
+        // Until Identity can confirm the state at the cutoff, keep the seat reserved.
+        continue;
+      }
       const changed = await this.prisma.client.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id_inscripcion FROM inscripcion WHERE id_inscripcion = ${candidate.id_inscripcion}::uuid FOR UPDATE`;
         const current = await tx.inscripcion.findUnique({
@@ -432,6 +474,8 @@ export class RegistrationService {
         if (
           !current ||
           current.estado !== PENDING_SUSPENSION ||
+          current.suspension_version !== candidate.suspension_version ||
+          current.actividad.inicio.getTime() !== candidate.actividad.inicio.getTime() ||
           current.actividad.inicio > cutoff
         )
           return false;
@@ -446,13 +490,15 @@ export class RegistrationService {
         });
         await tx.eventoOutbox.create({
           data: {
-            evento_clave: `registration:${current.id_inscripcion}:suspension-release`,
+            evento_clave: `registration:${current.id_inscripcion}:suspension-release:${current.suspension_version ?? current.inscrita_en.getTime()}`,
             tipo_evento: "RegistrationReleasedForSuspension.v1",
             id_agregado: current.id_inscripcion,
             payload_json: {
               registrationId: current.id_inscripcion,
               userId: current.id_usuario,
               activityId: current.id_actividad,
+              accountVersion: current.suspension_version,
+              effectiveAt: effective.toISOString(),
             } as Prisma.InputJsonValue,
           },
         });

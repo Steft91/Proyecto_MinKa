@@ -57,6 +57,7 @@ model Persona {
 }
 
 model Usuario {
+  version_reputacion Int @default(0)
   id_usuario           String                   @id @default(uuid()) @db.Uuid
   id_persona           String                   @unique @db.Uuid
   google_subject       String                   @unique @db.VarChar(255)

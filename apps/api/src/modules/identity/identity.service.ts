@@ -170,7 +170,7 @@ export class IdentityService {
               },
             }
           : undefined;
-        const { sesion, perfil } = await getAccount(legacy);
+        const { sesion, perfil, version_reputacion } = await getAccount(legacy);
         const claimed = await tx.usuario.findUnique({
           where: { id_usuario: sesion.id_usuario },
           select: { google_subject: true },
@@ -188,6 +188,8 @@ export class IdentityService {
           correo_verificado: sesion.correo_verificado,
           perfil_completo: sesion.perfil_completo,
           estado: sesion.estado,
+          ...(typeof version_reputacion === 'number' && version_reputacion > (existing?.version_reputacion ?? 0)
+            ? { version_reputacion, puntos: sesion.puntos, estrellas: sesion.estrellas } : {}),
         };
         const person = {
           ...perfil,

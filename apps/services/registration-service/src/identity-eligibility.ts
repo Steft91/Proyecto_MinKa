@@ -4,6 +4,19 @@ import {
 } from "@nestjs/common";
 import type { UserEligibilityProjectionDto } from "./dto/projection.dto.js";
 
+export async function readOfficialStateAt(userId: string, at: Date): Promise<boolean | undefined> {
+  const base = process.env.IDENTITY_SERVICE_URL?.trim().replace(/\/+$/, "");
+  if (!base) return undefined;
+  const token = process.env.IDENTITY_SERVICE_TOKEN?.trim();
+  if (!token) throw new ServiceUnavailableException("Identidad no está configurado.");
+  const response = await fetch(`${base}/internal/users/${userId}/state-at?at=${encodeURIComponent(at.toISOString())}`, {
+    headers: { "x-minka-internal-token": token }, redirect: "error", signal: AbortSignal.timeout(2500),
+  }).catch(() => null);
+  const data = response?.ok ? await response.json().catch(() => null) as { cuenta_activa?: boolean } | null : null;
+  if (typeof data?.cuenta_activa !== "boolean") throw new ServiceUnavailableException("Estado histórico no confirmado.");
+  return data.cuenta_activa;
+}
+
 export async function readOfficialEligibility(
   userId: string,
 ): Promise<UserEligibilityProjectionDto | undefined> {

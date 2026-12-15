@@ -14,6 +14,13 @@ export class IdentityClient {
   }
 
   async accountState(id: string): Promise<'activo' | 'suspendido' | undefined> {
+    return (await this.accountSnapshot(id))?.estado;
+  }
+
+  async accountSnapshot(id: string): Promise<{
+    estado: 'activo' | 'suspendido';
+    reputacion?: { puntos: number; estrellas: number; version: number };
+  } | undefined> {
     const base = process.env.IDENTITY_SERVICE_URL?.trim().replace(/\/+$/, '');
     const token = process.env.IDENTITY_SERVICE_TOKEN?.trim();
     const failure = () => new ServiceUnavailableException('No se pudo confirmar el estado oficial en Identidad.');
@@ -26,7 +33,15 @@ export class IdentityClient {
     const state: unknown = response?.ok ? await response.json().catch(() => null) : null;
     if (!state || typeof state !== 'object' || !('cuenta_activa' in state) ||
         typeof state.cuenta_activa !== 'boolean') throw failure();
-    return state.cuenta_activa ? 'activo' : 'suspendido';
+    const reputacion = 'reputacion' in state ? state.reputacion as { puntos?: number; estrellas?: number; version?: number } | undefined : undefined;
+    if (reputacion && (!Number.isInteger(reputacion.puntos) || reputacion.puntos! < 0 ||
+        !Number.isInteger(reputacion.version) || reputacion.version! < 1 ||
+        typeof reputacion.estrellas !== 'number' || !Number.isFinite(reputacion.estrellas) ||
+        reputacion.estrellas < 0 || reputacion.estrellas > 5)) throw failure();
+    return {
+      estado: state.cuenta_activa ? 'activo' : 'suspendido',
+      reputacion: reputacion as { puntos: number; estrellas: number; version: number } | undefined,
+    };
   }
 
   async request(

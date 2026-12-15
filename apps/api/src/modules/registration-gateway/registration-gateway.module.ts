@@ -11,6 +11,7 @@ import { NotificationEventsModule } from '../notification-events/notification-ev
 import { IdentityModule } from '../identity/identity.module.js';
 import { RegistrationClient } from './registration-client.js';
 import { ActivityProjectionSyncService } from './activity-projection-sync.service.js';
+import { RegistrationEventController } from './registration-event.controller.js';
 
 class CancelRegistrationDto {
   @IsOptional()
@@ -62,7 +63,7 @@ export class RegistrationGatewayController {
 
 @Module({
   imports: [IdentityModule, PrismaModule, NotificationEventsModule],
-  controllers: [RegistrationGatewayController],
+  controllers: [RegistrationGatewayController, RegistrationEventController],
   providers: [RegistrationClient, ActivityProjectionSyncService],
   exports: [RegistrationClient],
 })

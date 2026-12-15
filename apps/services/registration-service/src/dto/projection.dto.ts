@@ -66,6 +66,9 @@ export class ActivityCapacityProjectionDto {
 }
 
 export class UserEligibilityProjectionDto {
+  @IsOptional()
+  @IsDateString({ strict: true })
+  estado_desde?: string;
   @IsBoolean()
   cuenta_activa!: boolean;
 

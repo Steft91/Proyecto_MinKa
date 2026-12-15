@@ -1,4 +1,5 @@
 import { Type } from "class-transformer";
+import { IsInt, IsNumber, Max, Min } from "class-validator";
 import {
   Equals,
   IsBoolean,
@@ -31,6 +32,12 @@ export class CompleteProfileDto {
 export class AccountStateDto {
   @IsIn(["activo", "suspendido"])
   estado!: EstadoUsuario;
+}
+
+export class ReputationProjectionDto {
+  @IsInt() @Min(0) puntos!: number;
+  @IsNumber({ maxDecimalPlaces: 1 }) @Min(0) @Max(5) estrellas!: number;
+  @IsInt() @Min(1) version!: number;
 }
 
 class LegacyProfileDto implements PerfilIdentidad {

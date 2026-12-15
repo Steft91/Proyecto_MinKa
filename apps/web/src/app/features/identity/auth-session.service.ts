@@ -32,10 +32,10 @@ export class AuthSessionService {
       );
   }
 
-  restoreSession(): Observable<SesionActual | null> {
+  restoreSession(refresh = false): Observable<SesionActual | null> {
     const token = this.token();
     if (!token) return of(null);
-    if (token === this.confirmedToken && this.session()) return of(this.session());
+    if (!refresh && token === this.confirmedToken && this.session()) return of(this.session());
     if (this.restoring?.token === token) return this.restoring.request;
 
     const request = this.http.get<SesionActual>('/api/v1/auth/me').pipe(

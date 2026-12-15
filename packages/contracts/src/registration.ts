@@ -9,6 +9,7 @@ export interface ActivityCapacityProjection {
 
 /** Proyección de permisos mínimos enviada por identity-service. */
 export interface UserEligibilityProjection {
+  estado_desde?: string;
   cuenta_activa: boolean;
   perfil_completo: boolean;
   mayor_edad: boolean;

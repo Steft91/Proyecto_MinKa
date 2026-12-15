@@ -61,6 +61,11 @@ let initializedClient: string | undefined;
         @if (auth.session(); as session) {
           <h2>Sesión iniciada</h2>
           <p class="account-email">{{ session.correo }}</p>
+          <p>Reputación: {{ session.estrellas }} de 5 estrellas · {{ session.puntos }} puntos.</p>
+          <button class="button-text" type="button" (click)="refreshBalance()" [disabled]="refreshing()">
+            Actualizar saldo
+          </button>
+          @if (balanceError()) { <p role="status">{{ balanceError() }}</p> }
           <div class="form-actions account-actions">
             @if (!session.perfil_completo) {
               <a class="detail-link" routerLink="/perfil/completar">Completar perfil</a>
@@ -101,6 +106,8 @@ export class SignInComponent implements AfterViewInit {
   protected readonly auth = inject(AuthSessionService);
   protected readonly message = signal('Cargando inicio de sesión…');
   protected readonly loadingButton = signal(true);
+  protected readonly refreshing = signal(false);
+  protected readonly balanceError = signal('');
   protected readonly restrictedAccess = inject(ActivatedRoute).snapshot.queryParamMap.get('acceso') === 'administracion';
   private readonly button = viewChild.required<ElementRef<HTMLElement>>('googleButton');
   private readonly router = inject(Router);
@@ -122,14 +129,24 @@ export class SignInComponent implements AfterViewInit {
     this.destroy.onDestroy(() => {
       if (credentialHandler === this.receiveCredential) credentialHandler = undefined;
     });
-    if (await firstValueFrom(this.auth.restoreSession()) || this.destroy.destroyed) return;
+    if (await firstValueFrom(this.auth.restoreSession(true)) || this.destroy.destroyed) return;
     await this.renderButton();
   }
 
   protected logout(): void {
+    this.balanceError.set('');
     this.auth.logout();
     void sdkPromise?.then((sdk) => sdk.disableAutoSelect()).catch(() => undefined);
     void this.renderButton();
+  }
+
+  protected async refreshBalance(): Promise<void> {
+    this.balanceError.set('');
+    this.refreshing.set(true);
+    const session = await firstValueFrom(this.auth.restoreSession(true));
+    if (this.destroy.destroyed) return;
+    this.refreshing.set(false);
+    if (!session) this.balanceError.set('No pudimos actualizar tu saldo.');
   }
 
   private async renderButton(): Promise<void> {

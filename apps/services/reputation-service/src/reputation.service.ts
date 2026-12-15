@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "./generated/prisma/client.js";
 import { PrismaService } from "./database/prisma.service.js";
+import { isUUID } from "class-validator";
 
 type Movement = { id_usuario: string; evento_clave: string; tipo: "participacion" | "cancelacion_tardia" | "inasistencia" | "correccion"; puntos_delta: number; estrellas_delta_tenths: number; motivo?: string };
 
@@ -18,11 +19,17 @@ export class ReputationService {
   async apply(input: Movement) {
     if (input.tipo === "participacion" && (input.puntos_delta !== 10 || input.estrellas_delta_tenths !== 5)) throw new ConflictException("La participación completada aplica +10 puntos y +0.5 estrellas.");
     if (input.tipo === "cancelacion_tardia" && (input.puntos_delta !== 0 || input.estrellas_delta_tenths !== -5)) throw new ConflictException("La cancelación tardía aplica -0.5 estrellas.");
+    if (input.tipo === "cancelacion_tardia") {
+      const id = input.evento_clave.match(/^registration:([^:]+):late-cancellation$/)?.[1];
+      if (!id || !isUUID(id, "4") || id !== id.toLowerCase()) throw new ConflictException("La baja tardía requiere una clave canónica por inscripción.");
+    } else if (/^registration:.*:late-cancellation$/.test(input.evento_clave)) {
+      throw new ConflictException("La clave está reservada para una cancelación tardía.");
+    }
     if (input.tipo === "inasistencia" && (input.puntos_delta !== -5 || input.estrellas_delta_tenths !== -10)) throw new ConflictException("La inasistencia aplica -5 puntos y -1 estrella.");
     try {
       return await this.prisma.client.$transaction(async (tx) => {
         const prior = await tx.movimientoReputacion.findUnique({ where: { evento_id: input.evento_clave } });
-        if (prior) return { duplicado: true, movimiento: prior };
+        if (prior) return this.replayed(input, prior);
         await tx.$executeRaw`INSERT INTO saldo_reputacion (id_usuario, puntos, estrellas, version, actualizado_en) VALUES (${input.id_usuario}::uuid, 0, 5, 1, NOW()) ON CONFLICT (id_usuario) DO NOTHING`;
         const locked = await tx.$queryRaw<Array<{ puntos: number; estrellas: Prisma.Decimal }>>`SELECT puntos, estrellas FROM saldo_reputacion WHERE id_usuario = ${input.id_usuario}::uuid FOR UPDATE`;
         const current = locked[0];
@@ -37,8 +44,18 @@ export class ReputationService {
         return { duplicado: false, saldo, movimiento };
       });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return { duplicado: true, movimiento: await this.prisma.client.movimientoReputacion.findUnique({ where: { evento_id: input.evento_clave } }) };
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        const prior = await this.prisma.client.movimientoReputacion.findUnique({ where: { evento_id: input.evento_clave } });
+        if (prior) return this.replayed(input, prior);
+      }
       throw error;
     }
+  }
+
+  private replayed(input: Movement, movimiento: { id_usuario: string; tipo: string; id_movimiento: string }) {
+    if (movimiento.id_usuario !== input.id_usuario || movimiento.tipo !== input.tipo) {
+      throw new ConflictException("La clave corresponde a otro movimiento.");
+    }
+    return { duplicado: true, movimiento };
   }
 }

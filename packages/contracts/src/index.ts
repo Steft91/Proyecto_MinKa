@@ -25,6 +25,7 @@ export interface PerfilIdentidad {
 }
 
 export interface CuentaIdentidad {
+  version_reputacion?: number;
   google_subject: string;
   sesion: SesionActual;
   perfil: PerfilIdentidad;

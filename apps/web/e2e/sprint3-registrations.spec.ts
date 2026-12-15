@@ -10,6 +10,16 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem('minka.google.id_token', 'sprint3-fixture'));
 });
 
+test('Mi cuenta muestra el saldo de reputación actualizado al consultarlo', async ({ page }) => {
+  let stars = 5;
+  await page.route('**/api/v1/auth/me', (route) => route.fulfill({ json: { ...user, estrellas: stars } }));
+  await page.goto('/iniciar-sesion');
+  await expect(page.getByText('Reputación: 5 de 5 estrellas · 0 puntos.')).toBeVisible();
+  stars = 4.5;
+  await page.getByRole('button', { name: 'Actualizar saldo' }).click();
+  await expect(page.getByText('Reputación: 4.5 de 5 estrellas · 0 puntos.')).toBeVisible();
+});
+
 test('HU09 reserva y cancela desde Angular con estado y cupos visibles', async ({ page }) => {
   const id = '6857662e-772e-4e04-a17d-495bf9bc747c';
   const activity = {

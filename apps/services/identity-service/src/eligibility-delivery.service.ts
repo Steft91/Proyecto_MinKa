@@ -66,6 +66,7 @@ export class EligibilityDeliveryService
         cuenta_activa,
         perfil_completo,
         mayor_edad,
+        estado_desde,
       } = item;
       const response = await fetch(
         `${base}/internal/accounts/${id_usuario}/eligibility`,
@@ -80,6 +81,7 @@ export class EligibilityDeliveryService
             cuenta_activa,
             perfil_completo,
             mayor_edad,
+            estado_desde,
           }),
           redirect: "error",
           signal: AbortSignal.timeout(2500),

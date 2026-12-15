@@ -18,6 +18,7 @@ import type { GoogleClaims } from "./google-token-verifier.js";
 import type { CompleteProfileDto } from "./dto.js";
 
 type EligibilityUser = {
+  estado_desde: Date;
   id_usuario: string;
   estado: EstadoUsuario;
   perfil_completo: boolean;
@@ -150,6 +151,7 @@ export class IdentityService {
       user.persona;
     return {
       google_subject: user.google_subject,
+      version_reputacion: user.version_reputacion,
       sesion: this.toSession(user),
       perfil: {
         nombres,
@@ -212,7 +214,7 @@ export class IdentityService {
       if (current.estado === estado) return this.toEligibility(current);
       const saved = await tx.usuario.update({
         where: { id_usuario: userId },
-        data: { estado, version: { increment: 1 } },
+        data: { estado, estado_desde: new Date(), version: { increment: 1 } },
         include: { persona: true },
       });
       await this.queueEligibility(tx, saved);
@@ -220,10 +222,45 @@ export class IdentityService {
     });
   }
 
-  async eligibility(userId: string): Promise<UserEligibilityProjection> {
-    return this.toEligibility(
-      await this.findEligibilityUser(this.prisma.client, userId),
-    );
+  async eligibility(userId: string) {
+    const user = await this.findEligibilityUser(this.prisma.client, userId);
+    return {
+      ...this.toEligibility(user), estado_desde: user.estado_desde.toISOString(),
+      reputacion: user.version_reputacion > 0 ? {
+        puntos: user.puntos_proyeccion, estrellas: user.estrellas_proyeccion.toNumber(), version: user.version_reputacion,
+      } : undefined,
+    };
+  }
+
+  async stateAt(userId: string, at: Date): Promise<{ cuenta_activa: boolean }> {
+    return this.prisma.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_usuario FROM usuario WHERE id_usuario = ${userId}::uuid FOR SHARE`;
+      const item = await tx.entregaElegibilidad.findFirst({
+        where: { id_usuario: userId, estado_desde: { lte: at } },
+        orderBy: { version: "desc" },
+      });
+      if (!item) throw new NotFoundException("No hay estado histórico verificable para esa fecha.");
+      return { cuenta_activa: item.cuenta_activa };
+    });
+  }
+
+  async projectReputation(userId: string, saldo: { puntos: number; estrellas: number; version: number }) {
+    return this.prisma.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id_usuario FROM usuario WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
+      const current = await this.findEligibilityUser(tx, userId);
+      if (saldo.version <= current.version_reputacion) return { version: current.version_reputacion };
+      const suspend = saldo.estrellas === 0 && current.estado === "activo";
+      const saved = await tx.usuario.update({
+        where: { id_usuario: userId },
+        data: {
+          puntos_proyeccion: saldo.puntos, estrellas_proyeccion: saldo.estrellas, version_reputacion: saldo.version,
+          ...(suspend ? { estado: "suspendido", estado_desde: new Date(), version: { increment: 1 } } : {}),
+        },
+        include: { persona: true },
+      });
+      if (suspend) await this.queueEligibility(tx, saved);
+      return { version: saved.version_reputacion };
+    });
   }
 
   private async findEligibilityUser(
@@ -243,7 +280,7 @@ export class IdentityService {
     user: EligibilityUser,
   ) {
     await tx.entregaElegibilidad.createMany({
-      data: { id_usuario: user.id_usuario, ...this.toEligibility(user) },
+      data: { id_usuario: user.id_usuario, ...this.toEligibility(user), estado_desde: user.estado_desde },
       skipDuplicates: true,
     });
   }

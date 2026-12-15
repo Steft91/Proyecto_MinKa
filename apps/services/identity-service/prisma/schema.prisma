@@ -39,6 +39,8 @@ model Usuario {
   puntos_proyeccion    Int           @default(0)
   estrellas_proyeccion Decimal       @default(5) @db.Decimal(3, 1)
   version              Int           @default(1)
+  estado_desde         DateTime      @default(now()) @db.Timestamptz(3)
+  version_reputacion   Int           @default(0)
   creado_en            DateTime      @default(now()) @db.Timestamptz(3)
   actualizado_en       DateTime      @updatedAt @db.Timestamptz(3)
   persona              Persona       @relation(fields: [id_persona], references: [id_persona], onDelete: Restrict)
@@ -57,6 +59,7 @@ model Rol {
 }
 
 model EntregaElegibilidad {
+  estado_desde    DateTime? @db.Timestamptz(3)
   id_usuario      String    @db.Uuid
   version         Int
   cuenta_activa   Boolean

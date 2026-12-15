@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   ConflictException,
   Controller,
   Get,
@@ -17,6 +18,7 @@ import {
   AccountStateDto,
   CompleteProfileDto,
   InternalLoginDto,
+  ReputationProjectionDto,
 } from "./dto.js";
 import { IdentityService } from "./identity.service.js";
 import { InternalRequestGuard } from "./internal-request.guard.js";
@@ -29,6 +31,27 @@ export class InternalIdentityController {
     @Param("id", new ParseUUIDPipe({ version: "4" })) id: string,
   ) {
     return this.identity.eligibility(id);
+  }
+
+  @Get(":id/state-at")
+  stateAt(@Param("id", new ParseUUIDPipe({ version: "4" })) id: string, @Query("at") timestamp: string) {
+    const at = new Date(timestamp);
+    if (!Number.isFinite(at.getTime()) || at > new Date()) throw new BadRequestException("Fecha de consulta inválida.");
+    return this.identity.stateAt(id, at);
+  }
+
+  @Put(":id/reputation")
+  projectReputation(
+    @Param("id", new ParseUUIDPipe({ version: "4" })) id: string,
+    @Body() input: ReputationProjectionDto,
+    @Headers("x-minka-reputation-token") provided?: string,
+  ) {
+    const expected = Buffer.from(process.env.REPUTATION_SERVICE_TOKEN?.trim() ?? "");
+    const actual = Buffer.from(provided ?? "");
+    if (!expected.length || actual.length !== expected.length || !timingSafeEqual(expected, actual)) {
+      throw new UnauthorizedException("Se requiere autorización de Reputación.");
+    }
+    return this.identity.projectReputation(id, input);
   }
 
   @Put(":id/state")
