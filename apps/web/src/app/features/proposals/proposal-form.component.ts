@@ -7,6 +7,7 @@ import { forkJoin, of, switchMap } from 'rxjs';
 import type { CategoriaPublica, CrearPropuesta, PropuestaPropia } from '@minka/contracts';
 import { CatalogApiService } from '../catalog/catalog-api.service';
 import { ProposalsApiService } from './proposals-api.service';
+import { LocationPickerComponent } from './location-picker.component';
 
 const coordinatePrecision = (control: AbstractControl) => {
   const value: unknown = control.value;
@@ -18,10 +19,15 @@ const coordinatePrecision = (control: AbstractControl) => {
 
 @Component({
   selector: 'app-proposal-form',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, LocationPickerComponent],
   templateUrl: './proposal-form.component.html',
 })
 export class ProposalFormComponent {
+  selectLocation(position: { lat: number; lng: number }): void {
+    this.form.patchValue({ latitud_lugar: position.lat, longitud_lugar: position.lng });
+    this.form.controls.latitud_lugar.markAsDirty();
+    this.form.controls.longitud_lugar.markAsDirty();
+  }
   private readonly api = inject(ProposalsApiService);
   private readonly catalog = inject(CatalogApiService);
   private readonly fb = inject(FormBuilder);

@@ -226,7 +226,7 @@ export class ProposalsService {
     const actual = this.requireSession(sesion);
     const row = await this.prisma.client.propuesta.findUnique({
       where: { id_propuesta: id },
-      include: { categoria: true },
+      include: { categoria: true, actividad: true, propuesta_origen: { include: { actividad: true } } },
     });
     if (!row)
       throw new NotFoundException({
@@ -238,7 +238,19 @@ export class ProposalsService {
         codigo: 'PROPUESTA_AJENA',
         mensaje: 'Solo puedes consultar tus propias propuestas.',
       });
-    return this.toOwnProposal(row);
+    const origin = row.propuesta_origen;
+    return {
+      ...this.toOwnProposal(row),
+      ...(row.actividad ? { actividad: {
+        id_actividad: row.actividad.id_actividad, estado: row.actividad.estado,
+        motivo_cancelacion: row.actividad.motivo_cancelacion,
+      } } : {}),
+      ...(origin ? { reprogramacion_de: {
+        id_propuesta: origin.id_propuesta,
+        id_actividad: origin.actividad?.id_actividad ?? null,
+        inicio: origin.inicio_previsto.toISOString(), fin: origin.fin_previsto.toISOString(),
+      } } : {}),
+    };
   }
 
   async getHistory(

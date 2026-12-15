@@ -138,6 +138,7 @@ export interface SolicitudReasignacion {
 }
 
 export interface PanelReasignacion {
+  motivo_no_disponible?: string;
   solicitud: SolicitudReasignacion | null;
   candidatos: { id_usuario: string; nombre: string }[];
   admite_solicitud: boolean;
@@ -171,6 +172,8 @@ export type EstadoPropuesta =
 export type CrearPropuesta = ContenidoActividadPublicada;
 
 export interface PropuestaPropia extends PropuestaEvaluable {
+  actividad?: { id_actividad: string; estado: GestionActividad["estado"]; motivo_cancelacion: string | null };
+  reprogramacion_de?: { id_propuesta: string; id_actividad: string | null; inicio: string; fin: string };
   id_proponente: string;
   estado: EstadoPropuesta;
   creada_en: string;

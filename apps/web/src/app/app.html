@@ -10,6 +10,7 @@
       <a routerLink="/mis-reasignaciones">Mis reasignaciones</a>
       <a routerLink="/notificaciones">Notificaciones</a>
       <a routerLink="/mis-propuestas">Mis propuestas</a>
+      @if (auth.session()) { <a routerLink="/mis-inscripciones">Mis inscripciones</a> }
       <a routerLink="/propuestas/nueva">Proponer actividad</a>
       @if (auth.canAdminister()) {
         <a routerLink="/administracion/propuestas">Administración</a>

@@ -1,7 +1,7 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { AuthSessionService } from './auth-session.service';
 import type { SesionActual } from '@minka/contracts';
@@ -82,7 +82,10 @@ export class CompleteProfileComponent {
           this.auth.updateSession(session);
           void this.router.navigate(['/mis-propuestas']);
         },
-        error: () => this.message.set('No se pudo guardar el perfil.'),
+        error: (error: unknown) => this.message.set(
+          error instanceof HttpErrorResponse && typeof error.error?.mensaje === 'string'
+            ? error.error.mensaje : 'No se pudo guardar el perfil. Intenta nuevamente.',
+        ),
       });
   }
 }

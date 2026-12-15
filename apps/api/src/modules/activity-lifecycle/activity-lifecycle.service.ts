@@ -82,6 +82,17 @@ export class ActivityLifecycleService {
           ocurrido_en: now.toISOString(),
         }, tx);
       }
+      if (!active.some((registration) => registration.id_usuario === activity.id_organizador_actual)) {
+        await this.notifications.enqueue({
+          evento_clave: `${key}:${activity.id_organizador_actual}`,
+          tipo_evento: 'actividad_cancelada',
+          id_destinatario: activity.id_organizador_actual,
+          id_actividad: id,
+          titulo: 'Actividad cancelada',
+          mensaje: motivo,
+          ocurrido_en: now.toISOString(),
+        }, tx);
+      }
       return this.toManagement(cancelled, actual);
     });
   }

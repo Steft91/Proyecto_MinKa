@@ -16,6 +16,7 @@ export interface UserEligibilityProjection {
 }
 
 export interface RegistrationSummary {
+  actividad?: { titulo: string; inicio: string; publicada: boolean };
   id_inscripcion: string;
   id_usuario: string;
   id_actividad: string;

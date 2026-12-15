@@ -6,6 +6,7 @@ import { AccessControlService } from '../access-control/access-control.service.j
 import { AuditService } from '../audit/audit.service.js';
 import { NotificationEventsService } from '../notification-events/notification-events.service.js';
 import { ProposalsService } from '../proposals/proposals.service.js';
+import { IdentityClient } from '../identity/identity-client.js';
 
 const details = { actividad: { include: { propuesta: { select: { titulo: true } } } } } as const;
 type RequestRow = Prisma.ReasignacionActividadGetPayload<{ include: typeof details }>;
@@ -18,6 +19,7 @@ export class ReassignmentService {
     private readonly proposals: ProposalsService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationEventsService,
+    private readonly identity: IdentityClient,
   ) {}
 
   async panel(session: SesionActual | undefined, id: string): Promise<PanelReasignacion> {
@@ -33,7 +35,9 @@ export class ReassignmentService {
       include: details,
     });
     const pending = request?.estado === 'pendiente' || request?.estado === 'aceptada';
-    const eligible = activity.estado === 'publicada' && activity.organizador_actual.estado === 'suspendido' && !pending;
+    const ownerState = this.identity.enabled() && activity.estado === 'publicada'
+      ? await this.identity.accountState(activity.id_organizador_actual) : activity.organizador_actual.estado;
+    const eligible = activity.estado === 'publicada' && ownerState === 'suspendido' && !pending;
     const date = new Date();
     date.setUTCFullYear(date.getUTCFullYear() - 18);
     const candidates = eligible ? await this.prisma.client.usuario.findMany({
@@ -56,6 +60,10 @@ export class ReassignmentService {
         nombre: [persona.nombres, persona.apellidos].filter(Boolean).join(' ') || id_usuario,
       })),
       admite_solicitud: eligible,
+      motivo_no_disponible: eligible ? undefined : activity.estado !== 'publicada'
+        ? 'La actividad ya no está publicada.' : pending
+          ? 'Ya hay una solicitud de reasignación en curso.' : ownerState === 'activo'
+            ? 'El organizador actual tiene una cuenta activa.' : 'El organizador aún no está vinculado en Identidad.',
     };
   }
 
@@ -124,7 +132,7 @@ export class ReassignmentService {
       if (request.estado !== 'pendiente') throw new ConflictException('La solicitud ya fue respondida.');
       if (acceptance) {
         await this.assertReplaceable(tx, request.actividad, request.id_organizador_previo);
-        this.access.assertCanPropose(actual);
+        await this.assertCandidate(tx, actual.id_usuario);
       }
       const updated = await tx.reasignacionActividad.update({
         where: { id_reasignacion: id },
@@ -192,7 +200,8 @@ export class ReassignmentService {
     const owner = await tx.usuario.findUnique({
       where: { id_usuario: activity.id_organizador_actual }, select: { estado: true },
     });
-    if (activity.estado !== 'publicada' || activity.id_organizador_actual !== original || owner?.estado !== 'suspendido') {
+    const state = this.identity.enabled() ? await this.identity.accountState(original) : owner?.estado;
+    if (activity.estado !== 'publicada' || activity.id_organizador_actual !== original || state !== 'suspendido') {
       throw new ConflictException('La actividad ya no está publicada con el organizador suspendido de la solicitud.');
     }
   }
@@ -200,7 +209,10 @@ export class ReassignmentService {
   private async assertCandidate(tx: Prisma.TransactionClient, id: string): Promise<void> {
     const exists = await tx.usuario.count({ where: { id_usuario: id } });
     if (!exists) throw new NotFoundException('La persona propuesta no existe.');
-    this.access.assertCanPropose(await this.proposals.getAccountSession(id, tx));
+    const local = await this.proposals.getAccountSession(id, tx);
+    const state = this.identity.enabled() ? await this.identity.accountState(id) : local.estado;
+    if (state !== 'activo') throw new ForbiddenException('La cuenta candidata no está activa.');
+    this.access.assertCanPropose({ ...local, estado: state });
   }
 
   private async record(tx: Prisma.TransactionClient, row: RequestRow, actor: string, prior: string | null) {

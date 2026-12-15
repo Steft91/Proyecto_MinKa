@@ -23,6 +23,12 @@ export const routes: Routes = [
       .then((m) => m.ReassignmentRequestsComponent),
   },
   {
+    path: 'mis-inscripciones',
+    canActivate: [requireSession],
+    loadComponent: () => import('./features/registrations/my-registrations.component')
+      .then((m) => m.MyRegistrationsComponent),
+  },
+  {
     path: 'notificaciones',
     canActivate: [requireSession],
     loadComponent: () =>

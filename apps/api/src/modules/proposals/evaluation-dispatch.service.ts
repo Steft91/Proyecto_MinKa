@@ -5,7 +5,7 @@ import type { SolicitudEvaluacion } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { EvaluationGateway } from './evaluation.gateway.js';
 import { AuditService } from '../audit/audit.service.js';
-import { GeminiEvaluationAdapter } from '../ai-evaluation/gemini-evaluation.adapter.js';
+import { GeminiEvaluationAdapter, GeminiProviderError } from '../ai-evaluation/gemini-evaluation.adapter.js';
 import { EvaluationResultsService } from '../evaluation-results/evaluation-results.service.js';
 import { NotificationEventsService } from '../notification-events/notification-events.service.js';
 
@@ -67,11 +67,11 @@ export class EvaluationDispatchService
     try {
       const proposal = solicitud.contenido_json as unknown as PropuestaEvaluable;
       if (!useExternalGateway) {
-        const result = await this.gemini.evaluate(proposal);
+        const { providerModel, ...result } = await this.gemini.evaluate(proposal);
         await this.results.apply(result, solicitud.evento_clave, {
           id: solicitud.id_solicitud,
           token,
-        });
+        }, providerModel);
         return true;
       }
 
@@ -90,7 +90,9 @@ export class EvaluationDispatchService
           ultimo_error: null,
         },
       });
-    } catch {
+    } catch (error) {
+      const code = error instanceof GeminiProviderError ? error.code
+        : useExternalGateway ? 'EVALUACION_EXTERNA_ENTREGA_FALLIDA' : 'GEMINI_PROCESAMIENTO_FALLIDO';
       await this.prisma.client.$transaction(async (tx) => {
         const updated = await tx.solicitudEvaluacion.updateMany({
           where: {
@@ -100,8 +102,7 @@ export class EvaluationDispatchService
           },
           data: {
             estado: 'requiere_revision',
-            ultimo_error:
-              'No se pudo confirmar una entrega válida al servicio de evaluación.',
+            ultimo_error: code,
             reclamo_hasta: null,
             token_reclamo: null,
           },
@@ -121,7 +122,7 @@ export class EvaluationDispatchService
                 entidad_afectada: 'propuesta',
                 identificador_afectado: solicitud.id_propuesta,
                 accion: 'evaluacion_derivada',
-                metadatos_json: { version_propuesta: solicitud.version_propuesta },
+                metadatos_json: { version_propuesta: solicitud.version_propuesta, codigo_proveedor: code },
                 estado_anterior: 'pendiente_evaluacion',
                 estado_nuevo: 'en_revision',
                 motivo:

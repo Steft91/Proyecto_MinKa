@@ -9,6 +9,8 @@ import { createPrismaClient } from '../src/database/prisma-client.js';
 import { GoogleTokenVerifier } from '../src/modules/identity/google-token-verifier.js';
 import { RegistrationGatewayModule } from '../src/modules/registration-gateway/registration-gateway.module.js';
 import { RegistrationClient } from '../src/modules/registration-gateway/registration-client.js';
+import { ActivityLifecycleModule } from '../src/modules/activity-lifecycle/activity-lifecycle.module.js';
+import { AccountStateSyncService } from '../src/modules/identity/account-state-sync.service.js';
 
 describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
   'UUID compartido con Identidad real',
@@ -98,7 +100,7 @@ describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
       }
       vi.stubEnv('IDENTITY_SERVICE_URL', url);
       const module = await Test.createTestingModule({
-        imports: [RegistrationGatewayModule],
+        imports: [RegistrationGatewayModule, ActivityLifecycleModule],
       })
         .overrideProvider(GoogleTokenVerifier)
         .useValue({ verify: (token: string) => Promise.resolve(claims(token)) })
@@ -117,6 +119,8 @@ describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
             where: { google_subject: { in: subjects } },
           });
           const ids = accounts.map((row) => row.id_usuario);
+          await tx.reasignacionActividad.deleteMany({ where: { id_solicitante: { in: ids } } });
+          await tx.registroAuditoria.deleteMany({ where: { id_actor: { in: ids } } });
           await tx.inscripcion.deleteMany({
             where: { id_usuario: { in: ids } },
           });
@@ -514,6 +518,62 @@ describe.skipIf(!process.env.S3_TEST_IDENTITY_URL)(
       },
       25000,
     );
+
+    it('HU08 usa la suspensión oficial sin sesión del organizador y conserva actividad, cupos y reservas', async () => {
+      const createAccount = async () => {
+        const token = subject();
+        const authorization = `Bearer ${token}`;
+        const created = await login(token).expect(201);
+        await request(app.getHttpServer()).patch('/api/v1/profile/me').set({ authorization }).send(profile).expect(200);
+        return { id: created.body.id_usuario as string, authorization };
+      };
+      const owner = await createAccount();
+      const candidate = await createAccount();
+      const admin = await createAccount();
+      const role = await prisma.rol.findUniqueOrThrow({ where: { nombre: 'administrador' } });
+      await prisma.usuarioRol.create({ data: { id_usuario: admin.id, id_rol: role.id_rol } });
+      const category = await prisma.categoriaActividad.findFirstOrThrow();
+      const proposal = await prisma.propuesta.create({ data: {
+        id_proponente: owner.id, id_categoria: category.id_categoria, titulo: 'Prueba HU08',
+        descripcion: 'Prueba', finalidad_comunitaria: 'Prueba', direccion_lugar: 'Prueba',
+        latitud_lugar: -0.28, longitud_lugar: -78.55, inicio_previsto: new Date(Date.now() + 86400000),
+        fin_previsto: new Date(Date.now() + 90000000), cupo_maximo: 5, estado: 'aprobada',
+      } });
+      const activity = await prisma.actividad.create({ data: {
+        id_propuesta: proposal.id_propuesta, id_organizador_actual: owner.id,
+        version_publicada: 1, contenido_aprobado_json: {},
+      } });
+      const booking = await prisma.inscripcion.create({ data: { id_usuario: admin.id, id_actividad: activity.id_actividad } });
+      const panelPath = `/api/v1/admin/activities/${activity.id_actividad}/reassign`;
+      await request(app.getHttpServer()).get(panelPath).set('authorization', admin.authorization).expect(200)
+        .expect(({ body }) => expect(body.admite_solicitud).toBe(false));
+      const response = await fetch(`${url}/internal/users/${owner.id}/state`, {
+        method: 'PUT', body: JSON.stringify({ estado: 'suspendido' }),
+        headers: { ...headers(), 'x-minka-state-token': process.env.IDENTITY_STATE_TOKEN ?? '' },
+      });
+      expect(response.status).toBe(200);
+      expect(await prisma.usuario.findUnique({ where: { id_usuario: owner.id } })).toMatchObject({ estado: 'activo' });
+      await request(app.getHttpServer()).get(panelPath).set('authorization', admin.authorization).expect(200)
+        .expect(({ body }) => expect(body).toMatchObject({ admite_solicitud: true, candidatos: expect.arrayContaining([expect.objectContaining({ id_usuario: candidate.id })]) }));
+      const sync = app.get(AccountStateSyncService);
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await sync.syncBatch();
+        if ((await prisma.usuario.findUnique({ where: { id_usuario: owner.id } }))?.estado === 'suspendido') break;
+      }
+      expect(await prisma.usuario.findUnique({ where: { id_usuario: owner.id } })).toMatchObject({ estado: 'suspendido' });
+      const created = await request(app.getHttpServer()).post(panelPath).set('authorization', admin.authorization)
+        .send({ id_candidato: candidate.id, motivo: 'El organizador está suspendido.' }).expect(201);
+      const id = created.body.id_reasignacion;
+      const execute = () => request(app.getHttpServer()).post(`/api/v1/admin/reassignments/${id}/execute`)
+        .set('authorization', admin.authorization);
+      await execute().expect(409);
+      await request(app.getHttpServer()).post(`/api/v1/reassignments/${id}/respond`)
+        .set('authorization', candidate.authorization).send({ decision: 'aceptar' }).expect(201);
+      await execute().expect(201).expect(({ body }) => expect(body.estado).toBe('aplicada'));
+      expect(await prisma.actividad.findUnique({ where: { id_actividad: activity.id_actividad }, include: { propuesta: true } }))
+        .toMatchObject({ id_organizador_actual: candidate.id, version_publicada: 1, propuesta: { id_propuesta: proposal.id_propuesta, cupo_maximo: 5 } });
+      expect(await prisma.inscripcion.findUnique({ where: { id_inscripcion: booking.id_inscripcion } })).toEqual(booking);
+    }, 25000);
 
     it('conserva la suspensión histórica al adoptar el UUID', async () => {
       const sub = subject();

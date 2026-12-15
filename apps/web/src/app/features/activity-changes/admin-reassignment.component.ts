@@ -11,8 +11,8 @@ import { ESTADOS_REASIGNACION } from './reassignment-labels';
   imports: [ReactiveFormsModule],
   template: `
     <section class="proposal-form" aria-label="Reasignación administrativa">
-      <h3>Reasignar organizador</h3>
-      @if (error()) { <p role="alert">{{ error() }}</p> }
+      <fieldset><legend>Reasignar organizador</legend>
+      @if (error()) { <p class="notice notice-error" role="alert">{{ error() }}</p> }
       @if (panel(); as current) {
         @if (current.solicitud; as request) {
           <p role="status">Estado de la solicitud: {{ labels[request.estado] }}</p>
@@ -44,10 +44,11 @@ import { ESTADOS_REASIGNACION } from './reassignment-labels';
           } @else {
             <p>No hay candidatos elegibles. La actividad conserva su organizador actual.</p>
           }
-        } @else if (!current.solicitud) {
-          <p>No hay una reasignación disponible para esta actividad.</p>
+        } @else {
+          <p class="form-help">{{ current.motivo_no_disponible ?? 'No hay una reasignación disponible.' }}</p>
         }
       }
+      </fieldset>
     </section>
   `,
 })

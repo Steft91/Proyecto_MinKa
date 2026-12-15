@@ -8,6 +8,7 @@ import type { ActividadPublica } from '@minka/contracts';
 import { ActivityChangesApiService } from '../activity-changes/activity-changes-api.service';
 import { AuthSessionService } from '../identity/auth-session.service';
 import { CatalogApiService } from './catalog-api.service';
+import { RegisterButtonComponent } from '../registrations/register-button.component';
 
 interface DetailState {
   loading: boolean;
@@ -18,7 +19,7 @@ interface DetailState {
 
 @Component({
   selector: 'app-activity-detail',
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, RegisterButtonComponent],
   templateUrl: './activity-detail.component.html',
 })
 export class ActivityDetailComponent {

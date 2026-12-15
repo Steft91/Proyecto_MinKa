@@ -47,6 +47,24 @@ interface HistoryState {
             <span class="category-tag">{{ labels[proposal.estado] }}</span>
             <h1>{{ proposal.titulo }}</h1>
             <p>Versión {{ proposal.version_actual }}</p>
+            @if (proposal.actividad; as activity) {
+              <p [class.notice]="activity.estado === 'cancelada'">
+                Actividad {{ activity.estado }}.
+                @if (activity.motivo_cancelacion) { {{ activity.motivo_cancelacion }} }
+              </p>
+            }
+            @if (proposal.reprogramacion_de; as origin) {
+              <div class="notice">
+                <strong>Propuesta de reprogramación</strong>
+                @if (origin.id_actividad) {
+                  <a [routerLink]="['/actividades', origin.id_actividad]">Consultar actividad original</a>
+                }
+                <p>Horario original: {{ origin.inicio | date: 'd MMM y, HH:mm' : '-0500' }}
+                  a {{ origin.fin | date: 'd MMM y, HH:mm' : '-0500' }}.</p>
+                <p>Horario propuesto: {{ proposal.inicio_previsto | date: 'd MMM y, HH:mm' : '-0500' }}
+                  a {{ proposal.fin_previsto | date: 'd MMM y, HH:mm' : '-0500' }}.</p>
+              </div>
+            }
             @if (proposal.estado !== 'aprobada' && proposal.estado !== 'retirada') {
               <a class="button-text" [routerLink]="['/mis-propuestas', proposal.id_propuesta, 'editar']">
                 Editar propuesta

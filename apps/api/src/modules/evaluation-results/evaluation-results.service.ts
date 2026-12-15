@@ -28,6 +28,7 @@ export class EvaluationResultsService {
     input: EvaluationResultDto,
     key: string,
     claim?: { id: string; token: string },
+    providerModel: string | null = null,
   ) {
     input = plainToInstance(EvaluationResultDto, input);
     if (
@@ -96,6 +97,7 @@ export class EvaluationResultsService {
           previous.resultado !== input.resultado ||
           previous.respuesta_valida !== input.respuesta_valida ||
           previous.version_politica !== input.version_politica ||
+          previous.modelo_proveedor !== providerModel ||
           previous.razones !== (input.razones ?? null) ||
           !Object.entries(input.indicadores_json).every(
             ([name, value]) => indicators[name] === value,
@@ -125,6 +127,7 @@ export class EvaluationResultsService {
           razones: input.razones ?? null,
           respuesta_valida: input.respuesta_valida,
           version_politica: input.version_politica,
+          modelo_proveedor: providerModel,
           evento_clave: key,
           contenido_evaluado_json: { ...this.proposals.toEvaluable(row) },
         },

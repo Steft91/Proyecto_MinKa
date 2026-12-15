@@ -1,4 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -10,7 +11,7 @@ import { ActivityChangesApiService } from './activity-changes-api.service';
 
 @Component({
   selector: 'app-activity-changes',
-  imports: [ReactiveFormsModule, RouterLink, AdminReassignmentComponent],
+  imports: [ReactiveFormsModule, RouterLink, DatePipe, AdminReassignmentComponent],
   template: `
     <section class="proposal-page">
       <a routerLink="/actividades" class="back-link">← Catálogo</a>
@@ -18,20 +19,25 @@ import { ActivityChangesApiService } from './activity-changes-api.service';
       @if (loading()) { <p role="status">Cargando actividad…</p> }
       @if (error()) { <p class="notice notice-error" role="alert">{{ error() }}</p> }
       @if (activity(); as current) {
-        <h2>{{ current.titulo }}</h2>
+        <header class="proposal-heading">
+          <h2>{{ current.titulo }}</h2>
+          <p>Horario de la actividad: {{ current.inicio_previsto | date: 'd MMM y, HH:mm' : '-0500' }}
+            a {{ current.fin_previsto | date: 'd MMM y, HH:mm' : '-0500' }} (Ecuador continental).</p>
+        </header>
         @if (current.estado === 'cancelada') {
-          <p role="status">Actividad cancelada.</p>
-          <p>{{ current.motivo_cancelacion }}</p>
+          <div class="notice" role="status"><strong>Actividad cancelada.</strong> {{ current.motivo_cancelacion }}</div>
         } @else if (current.estado === 'publicada') {
           @if (current.puede_administrar) {
             <app-admin-reassignment [activityId]="current.id_actividad" />
           }
           @if (current.puede_reprogramar) {
             <form class="proposal-form" [formGroup]="rescheduling" (ngSubmit)="reschedule(current.id_actividad)">
-              <h3>Solicitar reprogramación</h3>
+              <fieldset><legend>Solicitar reprogramación</legend>
               <p>El nuevo horario se evalúa como otra propuesta. Las inscripciones actuales siguen en la actividad original.</p>
               @if (scheduledProposal(); as proposal) {
                 <p role="status">Reprogramación enviada a evaluación.</p>
+                <p>Nuevo horario: {{ proposal.inicio_previsto | date: 'd MMM y, HH:mm' : '-0500' }}
+                  a {{ proposal.fin_previsto | date: 'd MMM y, HH:mm' : '-0500' }}.</p>
                 <a [routerLink]="['/mis-propuestas', proposal.id_propuesta]">Consultar reprogramación</a>
               } @else {
                 <div class="form-field">
@@ -49,23 +55,29 @@ import { ActivityChangesApiService } from './activity-changes-api.service';
                 </div>
                 <button class="button-primary" [disabled]="rescheduling.invalid || saving()">Enviar a evaluación</button>
               }
+              </fieldset>
             </form>
           }
           <form class="proposal-form" (submit)="$event.preventDefault(); cancel(current.id_actividad)">
-            <h3>Cancelar actividad</h3>
+            <fieldset><legend>Cancelar actividad</legend>
             <p>Se cancelarán las inscripciones sin penalización.</p>
             <div class="form-field">
               <label for="cancellation-reason">Motivo de cancelación</label>
               <textarea id="cancellation-reason" [formControl]="reason" maxlength="255"></textarea>
             </div>
-            <label><input type="checkbox" [formControl]="confirmation" /> Confirmo la cancelación</label>
+            <label class="confirmation"><input type="checkbox" [formControl]="confirmation" /> Confirmo la cancelación</label>
             <button class="button-primary" [disabled]="reason.invalid || !confirmation.value || saving()">
               Cancelar actividad
             </button>
+            </fieldset>
           </form>
         }
       }
     </section>
+  `,
+  styles: `
+    .confirmation { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+    .confirmation input { width: 18px; height: 18px; flex: none; accent-color: var(--green); }
   `,
 })
 export class ActivityChangesComponent {

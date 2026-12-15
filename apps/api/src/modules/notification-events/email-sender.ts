@@ -20,13 +20,29 @@ export class GmailApiEmailSender implements EmailSender {
         'El adaptador Gmail requiere OAuth y GMAIL_SENDER_EMAIL.',
       );
     }
+    const chunks: string[] = [];
+    let current = '';
+    for (const char of message.subject.replace(/[\r\n]+/g, ' ')) {
+      if (Buffer.byteLength(current + char) > 42) {
+        chunks.push(current);
+        current = '';
+      }
+      current += char;
+    }
+    if (current) chunks.push(current);
+    const subject = chunks.map((word) => `=?UTF-8?B?${Buffer.from(word).toString('base64')}?=`).join('\r\n ');
+    if ([sender, message.to].some((address) => !/^[^\s<>@,;]+@[^\s<>@,;]+$/.test(address))) {
+      throw new Error('GMAIL_INVALID_ADDRESS');
+    }
     const raw = [
       `From: ${sender}`,
       `To: ${message.to}`,
-      `Subject: ${message.subject}`,
+      `Subject: ${subject}`,
+      'MIME-Version: 1.0',
       'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: base64',
       '',
-      message.text,
+      Buffer.from(message.text.replace(/\r?\n/g, '\r\n')).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? '',
     ].join('\r\n');
     const encoded = Buffer.from(raw)
       .toString('base64')

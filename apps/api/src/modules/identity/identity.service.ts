@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -121,7 +122,7 @@ export class IdentityService {
       ),
     );
     if (birthDate > cutoff) {
-      throw new UnauthorizedException(
+      throw new ForbiddenException(
         'La persona debe tener al menos 18 años.',
       );
     }

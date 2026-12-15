@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Controller, Get, Module } from '@nestjs/common';
 import { IdentityModule } from '../identity/identity.module.js';
 import { PrismaModule } from '../../database/prisma.module.js';
 import { AccessControlModule } from '../access-control/access-control.module.js';
@@ -9,6 +9,13 @@ import { EvaluationGateway } from './evaluation.gateway.js';
 import { AuditModule } from '../audit/audit.module.js';
 import { NotificationEventsModule } from '../notification-events/notification-events.module.js';
 
+@Controller('neighborhood')
+class NeighborhoodController {
+  constructor(private readonly neighborhood: NeighborhoodService) {}
+  @Get()
+  boundary() { return this.neighborhood.geometry(); }
+}
+
 @Module({
   imports: [
     PrismaModule,
@@ -17,7 +24,7 @@ import { NotificationEventsModule } from '../notification-events/notification-ev
     AuditModule,
     NotificationEventsModule,
   ],
-  controllers: [ProposalsController],
+  controllers: [ProposalsController, NeighborhoodController],
   providers: [
     ProposalsService,
     NeighborhoodService,

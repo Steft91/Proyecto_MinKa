@@ -12,6 +12,15 @@ import type { Polygon, MultiPolygon } from 'geojson';
 @Injectable()
 export class NeighborhoodService {
   assertWithin(latitud: number, longitud: number): void {
+    if (!booleanPointInPolygon([longitud, latitud], this.geometry())) {
+      throw new UnprocessableEntityException({
+        codigo: 'FUERA_DEL_BARRIO',
+        mensaje: 'La ubicación debe estar dentro de La Mena 2.',
+      });
+    }
+  }
+
+  geometry(): Polygon | MultiPolygon {
     const archivo = process.env.MINKA_NEIGHBORHOOD_GEOJSON;
     if (!archivo) {
       throw new ServiceUnavailableException({
@@ -20,7 +29,6 @@ export class NeighborhoodService {
           'Falta configurar el límite geográfico de La Mena 2 para recibir propuestas.',
       });
     }
-    let dentro: boolean;
     try {
       const raw = JSON.parse(
         readFileSync(
@@ -33,17 +41,11 @@ export class NeighborhoodService {
       );
       const geometry = raw.type === 'Feature' ? raw.geometry : raw;
       if (!this.isGeometry(geometry)) throw new Error('Geometría inválida');
-      dentro = booleanPointInPolygon([longitud, latitud], geometry);
+      return geometry;
     } catch {
       throw new ServiceUnavailableException({
         codigo: 'BARRIO_NO_CONFIGURADO',
         mensaje: 'No se pudo leer un límite geográfico válido de La Mena 2.',
-      });
-    }
-    if (!dentro) {
-      throw new UnprocessableEntityException({
-        codigo: 'FUERA_DEL_BARRIO',
-        mensaje: 'La ubicación debe estar dentro de La Mena 2.',
       });
     }
   }

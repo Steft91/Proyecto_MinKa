@@ -36,7 +36,7 @@ export class RegistrationClient {
     }
     const data: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      if ([400, 403, 404, 409, 422].includes(response.status) && data && typeof data === 'object') {
+      if ([400, 403, 404, 409, 422, 503].includes(response.status) && data && typeof data === 'object') {
         const details = data as Record<string, unknown>;
         const message = details.mensaje ?? details.message;
         throw new HttpException({
@@ -62,6 +62,10 @@ export class RegistrationClient {
       inscrita_en: row.inscrita_en,
       cancelada_en: row.cancelada_en,
       penalizacion_pendiente: row.penalizacion_pendiente,
+      ...(typeof row.actividad?.titulo === 'string' && typeof row.actividad.inicio === 'string' &&
+        typeof row.actividad.publicada === 'boolean' ? {
+        actividad: { titulo: row.actividad.titulo, inicio: row.actividad.inicio, publicada: row.actividad.publicada },
+      } : {}),
     };
   }
 

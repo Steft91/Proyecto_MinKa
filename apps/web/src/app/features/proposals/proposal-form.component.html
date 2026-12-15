@@ -99,10 +99,9 @@
             <p class="field-error">Escribe la dirección del encuentro.</p>
           }
         </div>
-        <p class="form-help">
-          Indica las coordenadas del lugar donde se realizará la actividad. Se comprobará que esté
-          dentro de La Mena 2. Utiliza hasta siete decimales.
-        </p>
+        <app-location-picker [latitude]="form.controls.latitud_lugar.value"
+          [longitude]="form.controls.longitud_lugar.value" (selected)="selectLocation($event)" />
+        <p class="form-help">Puedes ajustar las coordenadas con hasta siete decimales.</p>
         <div class="form-columns">
           <div class="form-field">
             <label for="latitud_lugar">Latitud</label

@@ -18,8 +18,13 @@ const indicatorNames: Array<keyof IndicadoresEvaluacion> = [
 ];
 
 type GeminiContentResponse = {
+  modelVersion?: string;
   candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
 };
+
+export class GeminiProviderError extends Error {
+  constructor(readonly code: string) { super(code); }
+}
 
 @Injectable()
 export class GeminiEvaluationAdapter {
@@ -29,7 +34,7 @@ export class GeminiEvaluationAdapter {
     return Boolean(process.env.GEMINI_API_KEY?.trim());
   }
 
-  async evaluate(input: PropuestaEvaluable): Promise<ResultadoEvaluacion> {
+  async evaluate(input: PropuestaEvaluable): Promise<ResultadoEvaluacion & { providerModel: string | null }> {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     const model = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
     if (!apiKey) {
@@ -82,13 +87,19 @@ export class GeminiEvaluationAdapter {
         }),
         signal: AbortSignal.timeout(15000),
       },
-    );
+    ).catch(() => { throw new GeminiProviderError('GEMINI_UNAVAILABLE'); });
     if (!response.ok) {
-      throw new ServiceUnavailableException('Gemini no aceptó la evaluación.');
+      await response.body?.cancel().catch(() => undefined);
+      throw new GeminiProviderError(`GEMINI_HTTP_${response.status}`);
     }
-    const payload = (await response.json()) as GeminiContentResponse;
-    const text = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-    return this.parseResult(text, input);
+    const payload = (await response.json().catch(() => {
+      throw new GeminiProviderError('GEMINI_INVALID_RESPONSE');
+    })) as GeminiContentResponse | null;
+    const result = this.parseResult(payload?.candidates?.[0]?.content?.parts?.[0]?.text, input);
+    const reported = payload?.modelVersion;
+    return { ...result, providerModel: result.respuesta_valida
+      ? (typeof reported === 'string' && /^[\w./-]{1,120}$/.test(reported) ? reported : model.slice(0, 120))
+      : null };
   }
 
   parseResult(text: string | undefined, input: PropuestaEvaluable): ResultadoEvaluacion {

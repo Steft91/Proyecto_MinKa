@@ -680,7 +680,7 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
         indicadores_json: indicators,
         razones: result === 'requiere_revision' ? 'La propuesta es ambigua.' : null,
       });
-      return Response.json({ candidates: [{ content: { parts: [{ text }] } }] });
+      return Response.json({ modelVersion: 'gemini-test-version', candidates: [{ content: { parts: [{ text }] } }] });
     });
     try {
       const dispatches = await Promise.all([dispatcher.dispatchOne(), dispatcher.dispatchOne()]);
@@ -697,9 +697,12 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
         where: { id_propuesta: body.id_propuesta },
       });
       expect(submission.estado).toBe(result === 'unavailable' ? 'requiere_revision' : 'entregada');
-      expect(await prisma.evaluacionIa.count({
+      expect(submission.ultimo_error).toBe(result === 'unavailable' ? 'GEMINI_HTTP_503' : null);
+      const evaluation = await prisma.evaluacionIa.findFirst({
         where: { id_propuesta: body.id_propuesta },
-      })).toBe(result === 'unavailable' ? 0 : 1);
+      });
+      if (result === 'unavailable') expect(evaluation).toBeNull();
+      else expect(evaluation?.modelo_proveedor).toBe(result === 'malformed' ? null : 'gemini-test-version');
       expect(await dispatcher.dispatchOne()).toBe(false);
     } finally {
       gemini.mockRestore();
@@ -903,6 +906,9 @@ describe('Propuestas y entrega a evaluación con PostgreSQL', () => {
       })).toMatchObject({ estado: 'cancelada_actividad', motivo_cancelacion: reason, penalizacion_cancelacion_aplicada: false });
       expect(await prisma.eventoNotificacion.count({
         where: { evento_clave: `actividad:${activity.id_actividad}:cancelada:${usuarios[1]}` },
+      })).toBe(1);
+      expect(await prisma.eventoNotificacion.count({
+        where: { evento_clave: `actividad:${activity.id_actividad}:cancelada:${usuarios[0]}` },
       })).toBe(1);
       expect(await prisma.registroAuditoria.count({
         where: { identificador_afectado: activity.id_actividad, accion: 'actividad_cancelada' },
