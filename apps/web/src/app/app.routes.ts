@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router';
+import { requireAdministrator, requireSession } from './features/identity/session.guard';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'actividades' },
@@ -9,6 +10,7 @@ export const routes: Routes = [
   },
   {
     path: 'perfil/completar',
+    canActivate: [requireSession],
     loadComponent: () =>
       import('./features/identity/complete-profile.component').then(
         (m) => m.CompleteProfileComponent,
@@ -16,11 +18,13 @@ export const routes: Routes = [
   },
   {
     path: 'mis-reasignaciones',
+    canActivate: [requireSession],
     loadComponent: () => import('./features/activity-changes/reassignment-requests.component')
       .then((m) => m.ReassignmentRequestsComponent),
   },
   {
     path: 'notificaciones',
+    canActivate: [requireSession],
     loadComponent: () =>
       import('./features/notifications/notifications-list.component').then(
         (m) => m.NotificationsListComponent,
@@ -35,6 +39,7 @@ export const routes: Routes = [
   },
   {
     path: 'actividades/:id/gestionar',
+    canActivate: [requireSession],
     loadComponent: () =>
       import('./features/activity-changes/activity-changes.component').then((m) => m.ActivityChangesComponent),
   },
@@ -45,21 +50,25 @@ export const routes: Routes = [
   },
   {
     path: 'propuestas/nueva',
+    canActivate: [requireSession],
     loadComponent: () =>
       import('./features/proposals/proposal-form.component').then((m) => m.ProposalFormComponent),
   },
   {
     path: 'mis-propuestas',
+    canActivate: [requireSession],
     loadComponent: () =>
       import('./features/proposals/my-proposals.component').then((m) => m.MyProposalsComponent),
   },
   {
     path: 'mis-propuestas/:id/editar',
+    canActivate: [requireSession],
     loadComponent: () =>
       import('./features/proposals/proposal-form.component').then((m) => m.ProposalFormComponent),
   },
   {
     path: 'mis-propuestas/:id',
+    canActivate: [requireSession],
     loadComponent: () =>
       import('./features/proposals/my-proposal-detail.component').then(
         (m) => m.MyProposalDetailComponent,
@@ -67,6 +76,7 @@ export const routes: Routes = [
   },
   {
     path: 'administracion/propuestas',
+    canActivate: [requireAdministrator],
     loadComponent: () =>
       import('./features/admin-review/admin-review-queue.component').then(
         (m) => m.AdminReviewQueueComponent,
@@ -74,6 +84,7 @@ export const routes: Routes = [
   },
   {
     path: 'administracion/propuestas/:id',
+    canActivate: [requireAdministrator],
     loadComponent: () =>
       import('./features/admin-review/review-detail.component').then(
         (m) => m.ReviewDetailComponent,

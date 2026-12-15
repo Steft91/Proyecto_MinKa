@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { AfterViewInit, Component, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthSessionService } from './auth-session.service';
 
@@ -49,6 +49,9 @@ let initializedClient: string | undefined;
   template: `
     <section class="proposal-page">
       <h1>Mi cuenta</h1>
+      @if (restrictedAccess && auth.session() && !auth.canAdminister()) {
+        <p role="alert">Esta sección requiere una cuenta administradora.</p>
+      }
       @if (auth.session(); as session) {
         <p>{{ session.correo }}</p>
         <p>
@@ -61,8 +64,8 @@ let initializedClient: string | undefined;
         <button class="button-primary" type="button" (click)="logout()">Cerrar sesión</button>
       }
       <div #googleButton [hidden]="!!auth.session()"></div>
-      @if (message()) {
-        <p role="status">{{ message() }}</p>
+      @if (auth.expired() || message()) {
+        <p role="status">{{ auth.expired() ? 'Tu sesión ya no es válida. Inicia sesión de nuevo.' : message() }}</p>
       }
     </section>
   `,
@@ -70,6 +73,7 @@ let initializedClient: string | undefined;
 export class SignInComponent implements AfterViewInit {
   protected readonly auth = inject(AuthSessionService);
   protected readonly message = signal('');
+  protected readonly restrictedAccess = inject(ActivatedRoute).snapshot.queryParamMap.get('acceso') === 'administracion';
   private readonly button = viewChild.required<ElementRef<HTMLElement>>('googleButton');
   private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
@@ -90,14 +94,7 @@ export class SignInComponent implements AfterViewInit {
     this.destroy.onDestroy(() => {
       if (credentialHandler === this.receiveCredential) credentialHandler = undefined;
     });
-    if (this.auth.token()) {
-      try {
-        await firstValueFrom(this.auth.loadSession());
-        return;
-      } catch {
-        this.auth.logout();
-      }
-    }
+    if (await firstValueFrom(this.auth.restoreSession()) || this.destroy.destroyed) return;
     await this.renderButton();
   }
 

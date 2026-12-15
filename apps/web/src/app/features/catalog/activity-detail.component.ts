@@ -28,9 +28,11 @@ export class ActivityDetailComponent {
   private readonly changes = inject(ActivityChangesApiService);
   private readonly auth = inject(AuthSessionService);
   readonly canManage = toSignal(this.route.paramMap.pipe(
-    switchMap((params) => this.auth.token()
-      ? this.changes.management(params.get('id') ?? '').pipe(map(() => true), catchError(() => of(false)))
-      : of(false)),
+    switchMap((params) => this.auth.restoreSession().pipe(
+      switchMap((session) => session
+        ? this.changes.management(params.get('id') ?? '').pipe(map(() => true), catchError(() => of(false)))
+        : of(false)),
+    )),
   ), { initialValue: false });
   readonly backFilters = this.route.snapshot.queryParams;
   readonly state = toSignal(

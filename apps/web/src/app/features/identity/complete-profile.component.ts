@@ -48,7 +48,7 @@ export class CompleteProfileComponent {
       .pipe(finalize(() => (this.saving = false)))
       .subscribe({
         next: (session) => {
-          this.auth.session.set(session);
+          this.auth.updateSession(session);
           void this.router.navigate(['/mis-propuestas']);
         },
         error: () => (this.message = 'No se pudo guardar el perfil.'),

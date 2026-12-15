@@ -122,7 +122,10 @@ test.afterAll(async () => {
   rmdirSync(dir);
 });
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
+  if (!testInfo.tags.includes('@google-sign-in')) {
+    await page.addInitScript(() => sessionStorage.setItem('minka.google.id_token', 'owner'));
+  }
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const response = await route.fetch({
@@ -322,7 +325,7 @@ test('un ciudadano no accede a la revisión administrativa', async ({ page }) =>
   await expect(page.getByRole('alert')).toContainText('requiere una cuenta administradora');
 });
 
-test('entra con Google simulado, completa el perfil y accede a Mis propuestas', async ({ page }) => {
+test('entra con Google simulado, completa el perfil y accede a Mis propuestas', { tag: '@google-sign-in' }, async ({ page }) => {
   const identity = { sub: `prueba-${randomUUID()}`, email: 'login@example.invalid', email_verified: true };
   claims.set('login-fixture', identity);
   await page.unroute('**/api/**');
