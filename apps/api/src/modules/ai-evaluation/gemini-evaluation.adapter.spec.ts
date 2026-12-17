@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PropuestaEvaluable } from '@minka/contracts';
 import { GeminiEvaluationAdapter } from './gemini-evaluation.adapter.js';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 const proposal: PropuestaEvaluable = {
   id_propuesta: '00000000-0000-0000-0000-000000000001',
@@ -55,5 +60,65 @@ describe('GeminiEvaluationAdapter', () => {
     );
     expect(result.respuesta_valida).toBe(false);
     expect(result.resultado).toBe('error');
+  });
+
+  it('envía solicitud estructurada y selecciona modelo reportado válido', async () => {
+    // ARRANGE
+    vi.stubEnv('GEMINI_API_KEY', 'fixture-key');
+    vi.stubEnv('GEMINI_MODEL', 'gemini-test');
+    const response = {
+      modelVersion: 'gemini-test/001',
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ resultado: 'favorable', indicadores_json: cleanIndicators, razones: 'Cumple.' }) }] } }],
+    };
+    const fetch = vi.fn().mockResolvedValue(Response.json(response));
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new GeminiEvaluationAdapter();
+
+    // ACT
+    const result = await adapter.evaluate(proposal);
+
+    // ASSERT
+    expect(adapter.isConfigured()).toBe(true);
+    expect(result).toMatchObject({ resultado: 'favorable', respuesta_valida: true, providerModel: 'gemini-test/001' });
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/models/gemini-test:generateContent'), expect.objectContaining({
+      method: 'POST', headers: expect.objectContaining({ 'x-goog-api-key': 'fixture-key' }),
+    }));
+  });
+
+  it('rechaza evaluación cuando falta la clave y normaliza fallos de red y HTTP', async () => {
+    // ARRANGE
+    const adapter = new GeminiEvaluationAdapter();
+    vi.stubEnv('GEMINI_API_KEY', '');
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+    vi.stubGlobal('fetch', fetch);
+
+    // ACT + ASSERT
+    expect(adapter.isConfigured()).toBe(false);
+    await expect(adapter.evaluate(proposal)).rejects.toThrow('GEMINI_API_KEY no está configurada.');
+    vi.stubEnv('GEMINI_API_KEY', 'fixture-key');
+    await expect(adapter.evaluate(proposal)).rejects.toMatchObject({ code: 'GEMINI_UNAVAILABLE' });
+    await expect(adapter.evaluate(proposal)).rejects.toMatchObject({ code: 'GEMINI_HTTP_429' });
+  });
+
+  it('conserva un resultado inválido sin modelo y utiliza el modelo solicitado como respaldo', async () => {
+    // ARRANGE
+    vi.stubEnv('GEMINI_API_KEY', 'fixture-key');
+    vi.stubEnv('GEMINI_MODEL', 'fallback-model');
+    const invalid = { candidates: [{ content: { parts: [{ text: 'no-json' }] } }] };
+    const validNoReportedModel = {
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ resultado: 'requiere_revision', indicadores_json: cleanIndicators, razones: null }) }] } }],
+    };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(invalid)).mockResolvedValueOnce(Response.json(validNoReportedModel));
+    vi.stubGlobal('fetch', fetch);
+    const adapter = new GeminiEvaluationAdapter();
+
+    // ACT
+    const invalidResult = await adapter.evaluate(proposal);
+    const validResult = await adapter.evaluate(proposal);
+
+    // ASSERT
+    expect(invalidResult).toMatchObject({ resultado: 'error', respuesta_valida: false, providerModel: null });
+    expect(validResult).toMatchObject({ resultado: 'requiere_revision', respuesta_valida: true, providerModel: 'fallback-model' });
   });
 });

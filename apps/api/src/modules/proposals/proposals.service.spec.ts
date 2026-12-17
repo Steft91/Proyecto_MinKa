@@ -53,7 +53,7 @@ function proposalRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function setup(options: { previous?: unknown; row?: ReturnType<typeof proposalRow>; denyPropose?: boolean } = {}) {
+function setup(options: { previous?: unknown; row?: ReturnType<typeof proposalRow>; denyPropose?: boolean; categoryEnabled?: boolean } = {}) {
   const row = options.row ?? proposalRow();
   const mocks = {
     assertCanPropose: vi.fn(() => {
@@ -67,29 +67,35 @@ function setup(options: { previous?: unknown; row?: ReturnType<typeof proposalRo
     findMine: vi.fn().mockResolvedValue([row]),
     findAuditHistory: vi.fn().mockResolvedValue([]),
     createProposal: vi.fn().mockResolvedValue(row),
+    updateProposal: vi.fn().mockResolvedValue(row),
     enqueueEvaluation: vi.fn(),
   };
+  const currentUser = vi.fn().mockResolvedValue({
+    id_usuario: ownerId,
+    correo: session.correo,
+    correo_verificado: true,
+    perfil_completo: true,
+    estado: 'activo',
+    puntos: 0,
+    estrellas: { toNumber: () => 5 },
+    persona: { fecha_nacimiento: new Date('1990-04-12T00:00:00.000Z') },
+    roles: [{ rol: { nombre: 'ciudadano' } }],
+  });
+  const categoryFindUnique = vi.fn().mockResolvedValue({ id_categoria: 'category-1', habilitada: options.categoryEnabled ?? true });
+  const evaluationFindMany = vi.fn().mockResolvedValue([]);
   const transaction = {
     $queryRaw: vi.fn().mockResolvedValue([]),
     usuario: {
-      findUnique: vi.fn().mockResolvedValue({
-        id_usuario: ownerId,
-        correo: session.correo,
-        correo_verificado: true,
-        perfil_completo: true,
-        estado: 'activo',
-        puntos: 0,
-        estrellas: { toNumber: () => 5 },
-        persona: { fecha_nacimiento: new Date('1990-04-12T00:00:00.000Z') },
-        roles: [{ rol: { nombre: 'ciudadano' } }],
-      }),
+      findUnique: currentUser,
     },
     propuesta: {
       findUnique: mocks.findPrevious,
+      count: vi.fn().mockResolvedValue(0),
       create: mocks.createProposal,
+      update: mocks.updateProposal,
     },
     categoriaActividad: {
-      findUnique: vi.fn().mockResolvedValue({ id_categoria: 'category-1', habilitada: true }),
+      findUnique: categoryFindUnique,
     },
     solicitudEvaluacion: { upsert: mocks.enqueueEvaluation },
   };
@@ -102,14 +108,14 @@ function setup(options: { previous?: unknown; row?: ReturnType<typeof proposalRo
         findMany: mocks.findMine,
       },
       registroAuditoria: { findMany: mocks.findAuditHistory },
-      evaluacionIa: { findMany: vi.fn().mockResolvedValue([]) },
+      evaluacionIa: { findMany: evaluationFindMany },
     },
   };
   const neighborhood = { assertWithin: mocks.assertWithin };
   const audit = { record: mocks.auditRecord };
   const access = { assertCanPropose: mocks.assertCanPropose };
   const service = new ProposalsService(prisma as never, access as never, neighborhood as never, audit as never);
-  return { service, mocks, transaction };
+  return { service, mocks, transaction, currentUser, categoryFindMany: categoryFindUnique, evaluationFindMany };
 }
 
 describe('ProposalsService', () => {
@@ -163,6 +169,87 @@ describe('ProposalsService', () => {
     )).rejects.toMatchObject({
       response: expect.objectContaining({ codigo: 'CLAVE_REUTILIZADA' }),
     });
+    expect(mocks.createProposal).not.toHaveBeenCalled();
+  });
+
+  it('devuelve la propuesta existente al reintentar la misma clave y el mismo contenido', async () => {
+    // ARRANGE
+    const body = content();
+    const existing = {
+      ...proposalRow(), id_propuesta_origen: null,
+      solicitudes_evaluacion: [{ contenido_json: { ...body } }],
+    };
+    const { service, mocks } = setup({ previous: existing });
+
+    // ACT
+    const result = await service.create(session, body, '00000000-0000-4000-8000-000000000001');
+
+    // ASSERT
+    expect(result.id_proponente).toBe(ownerId);
+    expect(mocks.createProposal).not.toHaveBeenCalled();
+    expect(mocks.enqueueEvaluation).not.toHaveBeenCalled();
+    expect(mocks.auditRecord).not.toHaveBeenCalled();
+  });
+
+  it('rechaza crear una propuesta si la categoría fue deshabilitada', async () => {
+    // ARRANGE
+    const { service, mocks } = setup({ categoryEnabled: false });
+
+    // ACT + ASSERT
+    await expect(service.create(session, content())).rejects.toMatchObject({
+      response: expect.objectContaining({ codigo: 'CATEGORIA_NO_DISPONIBLE' }),
+    });
+    expect(mocks.createProposal).not.toHaveBeenCalled();
+  });
+
+  it('crea una propuesta vinculada a la original cuando no hay reprogramación pendiente', async () => {
+    // ARRANGE
+    const { service, mocks, transaction } = setup();
+    const linkedContent = content();
+
+    // ACT
+    const result = await service.createLinked(
+      transaction as never, session, linkedContent,
+      { proposalId: 'activity-proposal-1', reason: 'El espacio estará cerrado.' },
+      '00000000-0000-4000-8000-000000000021',
+    );
+
+    // ASSERT
+    expect(result.estado).toBe('pendiente_evaluacion');
+    expect(transaction.propuesta.count).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id_propuesta_origen: 'activity-proposal-1', estado: { in: ['pendiente_evaluacion', 'en_revision'] } },
+    }));
+    expect(mocks.createProposal).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ id_propuesta_origen: 'activity-proposal-1' }),
+    }));
+    expect(mocks.auditRecord).toHaveBeenCalledWith(expect.objectContaining({ motivo: 'El espacio estará cerrado.' }), transaction);
+  });
+
+  it('impide abrir una segunda reprogramación mientras otra sigue pendiente', async () => {
+    // ARRANGE
+    const { service, transaction, mocks } = setup();
+    vi.mocked(transaction.propuesta.count).mockResolvedValue(1);
+
+    // ACT + ASSERT
+    await expect(service.createLinked(
+      transaction as never, session, content(),
+      { proposalId: 'activity-proposal-1', reason: 'Cambio de horario.' },
+      '00000000-0000-4000-8000-000000000022',
+    )).rejects.toMatchObject({ response: expect.objectContaining({ codigo: 'REPROGRAMACION_PENDIENTE' }) });
+    expect(mocks.createProposal).not.toHaveBeenCalled();
+  });
+
+  it('compara el reintento idempotente con los campos publicados si no existe snapshot de evaluación', async () => {
+    // ARRANGE
+    const input = content();
+    const prior = { ...proposalRow(), id_propuesta_origen: null, solicitudes_evaluacion: [] };
+    const { service, mocks } = setup({ previous: prior });
+
+    // ACT
+    const result = await service.create(session, input, '00000000-0000-4000-8000-000000000023');
+
+    // ASSERT
+    expect(result.id_proponente).toBe(ownerId);
     expect(mocks.createProposal).not.toHaveBeenCalled();
   });
 
@@ -241,6 +328,42 @@ describe('ProposalsService', () => {
     }]);
   });
 
+  it('recupera versión de evaluaciones históricas y tolera claves y estados heredados inválidos', async () => {
+    // ARRANGE
+    const evaluationId = '00000000-0000-4000-8000-000000000099';
+    const { service, mocks, evaluationFindMany } = setup();
+    const date = new Date('2026-12-10T12:00:00.000Z');
+    mocks.findAuditHistory.mockResolvedValue([
+      { id_auditoria: 'legacy', accion: 'evaluacion_aplicada', ocurrido_en: date, estado_anterior: 'estado_antiguo', estado_nuevo: 'aprobada', motivo: null, metadatos_json: null, evento_clave: `evaluacion:${evaluationId}:aplicada` },
+      { id_auditoria: 'bad-key', accion: 'evaluacion_aplicada', ocurrido_en: date, estado_anterior: null, estado_nuevo: 'otro_estado', motivo: null, metadatos_json: null, evento_clave: 'evaluacion:no-es-uuid:aplicada' },
+      { id_auditoria: 'versioned', accion: 'propuesta_editada', ocurrido_en: date, estado_anterior: null, estado_nuevo: 'pendiente_evaluacion', motivo: 'Edición', metadatos_json: { version_propuesta: 4 }, evento_clave: 'propuesta:proposal-1:edicion' },
+    ]);
+    evaluationFindMany.mockResolvedValue([{ id_evaluacion: evaluationId, version_propuesta: 2 }]);
+
+    // ACT
+    const result = await service.getHistory(session, 'proposal-1');
+
+    // ASSERT
+    expect(evaluationFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id_propuesta: 'proposal-1', id_evaluacion: { in: [evaluationId] } } }));
+    expect(result).toMatchObject([
+      { id_evento: 'legacy', version_propuesta: 2, estado_anterior: null, estado_nuevo: 'aprobada' },
+      { id_evento: 'bad-key', version_propuesta: null, estado_anterior: null, estado_nuevo: null },
+      { id_evento: 'versioned', version_propuesta: 4, estado_anterior: null, estado_nuevo: 'pendiente_evaluacion' },
+    ]);
+  });
+
+  it('evita consultar evaluaciones heredadas cuando el historial está vacío', async () => {
+    // ARRANGE
+    const { service, evaluationFindMany } = setup();
+
+    // ACT
+    const result = await service.getHistory(session, 'proposal-1');
+
+    // ASSERT
+    expect(result).toEqual([]);
+    expect(evaluationFindMany).not.toHaveBeenCalled();
+  });
+
   it('reenvía a evaluación una propuesta propia que sigue pendiente', async () => {
     // ARRANGE
     const { service, mocks } = setup();
@@ -267,6 +390,20 @@ describe('ProposalsService', () => {
     expect(result).toEqual({ puede_proponer: false, motivo: 'Reputación insuficiente.' });
   });
 
+  it('propaga errores que no son de elegibilidad y detecta una cuenta eliminada', async () => {
+    // ARRANGE
+    const unexpected = setup();
+    unexpected.mocks.assertCanPropose.mockImplementation(() => { throw new Error('fallo inesperado'); });
+    const missing = setup();
+    missing.currentUser.mockResolvedValue(null);
+
+    // ACT + ASSERT
+    await expect(unexpected.service.eligibility(session)).rejects.toThrow('fallo inesperado');
+    await expect(missing.service.eligibility(session)).rejects.toMatchObject({
+      response: expect.objectContaining({ codigo: 'NO_AUTENTICADO' }),
+    });
+  });
+
   it('no revela propuestas de otra persona', async () => {
     // ARRANGE
     const { service } = setup({ row: proposalRow({ id_proponente: 'otro-usuario' }) });
@@ -275,5 +412,86 @@ describe('ProposalsService', () => {
     await expect(service.getByIdAuthorized(session, 'proposal-1')).rejects.toMatchObject({
       response: expect.objectContaining({ codigo: 'PROPUESTA_AJENA' }),
     });
+  });
+
+  it('acepta ediciones de formato que no cambian el contenido sin crear otra versión', async () => {
+    // ARRANGE
+    const { service, mocks } = setup();
+
+    // ACT
+    const result = await service.updateOwned(session, 'proposal-1', {
+      version_propuesta: 1,
+      cambios: { titulo: '  Reciclaje comunitario  ' },
+    });
+
+    // ASSERT
+    expect(result.titulo).toBe('Reciclaje comunitario');
+    expect(mocks.updateProposal).not.toHaveBeenCalled();
+    expect(mocks.enqueueEvaluation).not.toHaveBeenCalled();
+  });
+
+  it('guarda una corrección tipográfica de espacios sin crear una nueva evaluación', async () => {
+    // ARRANGE
+    const { service, mocks } = setup();
+
+    // ACT
+    await service.updateOwned(session, 'proposal-1', {
+      version_propuesta: 1,
+      cambios: { titulo: 'Reciclaje  comunitario' },
+    });
+
+    // ASSERT
+    expect(mocks.updateProposal).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ titulo: 'Reciclaje  comunitario', version_actual: 1, estado: 'pendiente_evaluacion' }),
+    }));
+    expect(mocks.enqueueEvaluation).not.toHaveBeenCalled();
+    expect(mocks.auditRecord).toHaveBeenCalledWith(expect.objectContaining({ motivo: 'Se corrigió el formato del texto.' }), expect.any(Object));
+  });
+
+  it('crea nueva versión y reencola evaluación cuando cambia contenido sustantivo', async () => {
+    // ARRANGE
+    const { service, mocks } = setup();
+
+    // ACT
+    await service.updateOwned(session, 'proposal-1', {
+      version_propuesta: 1,
+      cambios: { descripcion: 'Nueva descripción con información adicional.' },
+    });
+
+    // ASSERT
+    expect(mocks.updateProposal).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id_propuesta: 'proposal-1' },
+      data: expect.objectContaining({ version_actual: 2, estado: 'pendiente_evaluacion' }),
+    }));
+    expect(mocks.enqueueEvaluation).toHaveBeenCalledOnce();
+    expect(mocks.auditRecord).toHaveBeenCalledWith(expect.objectContaining({ accion: 'propuesta_editada' }), expect.any(Object));
+  });
+
+  it('rechaza una edición con versión vieja antes de escribir', async () => {
+    // ARRANGE
+    const { service, mocks } = setup();
+
+    // ACT + ASSERT
+    await expect(service.updateOwned(session, 'proposal-1', {
+      version_propuesta: 4, cambios: { descripcion: 'Texto nuevo.' },
+    })).rejects.toMatchObject({ response: expect.objectContaining({ codigo: 'VERSION_DESACTUALIZADA' }) });
+    expect(mocks.updateProposal).not.toHaveBeenCalled();
+  });
+
+  it('bloquea la edición de propuesta ajena y la edición de una actividad publicada', async () => {
+    // ARRANGE
+    const foreign = setup({ row: proposalRow({ id_proponente: 'otro-usuario' }) });
+    const published = setup({ row: proposalRow({ actividad: { id_actividad: 'activity-1', estado: 'publicada' } }) });
+    const edit = { version_propuesta: 1, cambios: { descripcion: 'Cambio sustantivo.' } };
+
+    // ACT + ASSERT
+    await expect(foreign.service.updateOwned(session, 'proposal-1', edit)).rejects.toMatchObject({
+      response: expect.objectContaining({ codigo: 'PROPUESTA_AJENA' }),
+    });
+    await expect(published.service.updateOwned(session, 'proposal-1', edit)).rejects.toMatchObject({
+      response: expect.objectContaining({ codigo: 'PROPUESTA_NO_EDITABLE' }),
+    });
+    expect(foreign.mocks.updateProposal).not.toHaveBeenCalled();
+    expect(published.mocks.updateProposal).not.toHaveBeenCalled();
   });
 });
