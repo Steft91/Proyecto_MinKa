@@ -1,0 +1,11 @@
+# Trabajo en MinKa
+
+- Consulta `docs/INTEGRACION.md` para ramas cortas, contratos, pruebas y Conventional Commits. Los contratos REST compartidos viven en `packages/contracts`.
+- Conserva las bases de los servicios independientes. Identidad es la autoridad del UUID y del estado de cuenta. La API reutiliza el UUID y concilia el estado local. Inscripciones consume la proyección versionada y verifica Identidad antes de operar.
+- Política acordada para Sprint 3: no se permite cancelar voluntariamente después del inicio de la actividad. Una inscripción `pendiente_suspension` sí puede cancelarse antes del inicio; libera el cupo y no genera penalización.
+- Las bajas tardías usan una clave canónica por inscripción y clase. Inscripciones conserva el evento y su confirmación, Reputación es la autoridad del saldo e Identidad y la API leen su proyección versionada. Para liberar un cupo por suspensión se consulta el estado efectivo en Identidad.
+- Los avisos de Inscripciones usan la URL interna `REGISTRATION_EVENTS_API_URL` de la API y el outbox existente de Notificaciones. Prueba ese flujo con correo desactivado y destinatarios sintéticos. La suite enfocada es `node --test apps/api/test/sprint3-events.integration.mjs`, con los cinco servicios compilados y bases aisladas `s3_blockers_*` inicializadas.
+- La revisión de los bloqueantes verificó seis casos de integración de Sprint 3 y la actualización del saldo en Chrome. Antes de habilitar el consumidor en un entorno con datos, revisa sus eventos anteriores y mantén el despacho de Gmail pausado hasta autorizar los destinatarios pendientes.
+- Prueba cambios de base en PostgreSQL aislado. Usa `migrate deploy` y conserva los volúmenes que contienen evidencia manual. Mantén `.env`, tokens y notas privadas fuera de Git.
+- Para arrancar Sprint 4, verifica primero las puertas de Sprint 3 de la guía de integración. La pertenencia a una actividad y la evidencia QR/GPS se validan según HU10; el mapa esquemático de propuestas y el polígono provisional no constituyen evidencia de asistencia. Consulta `docs/geo/README.md`.
+- Comandos locales de verificación: `npm run lint:backend`, `npm run coverage:backend`, `npm run build:web` y `npm run test:s3:integration`. La prueba S3 usa PostgreSQL Docker aislado en `127.0.0.1:55432`; `npm run coverage:s3:integration` agrega cobertura del recorrido integrado.

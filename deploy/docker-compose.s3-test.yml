@@ -1,0 +1,19 @@
+services:
+  postgres-s3-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: minka_s3_test
+      POSTGRES_USER: minka_s3_test
+      POSTGRES_PASSWORD: minka_s3_test_only
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - minka-s3-test-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U minka_s3_test -d minka_s3_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  minka-s3-test-data:
