@@ -1,8 +1,10 @@
 # Pruebas manuales de aceptación desde Angular
 
 Esta guía contrasta los recorridos visibles con los requisitos del documento
-`Grupo1_Taller2_1 (1).pdf`. Está escrita para `integration-s3`, con datos locales
-de prueba. No uses cuentas, información ni bases de producción.
+`Grupo1_Taller2_1 (1).pdf`. Se puede usar durante el desarrollo desde la rama
+de corrección activa, con datos locales de prueba. Las capturas finales de la
+versión presentada deben tomarse desde `main`, después de actualizarla y
+confirmar su tag. No uses cuentas, información ni bases de producción.
 
 ## Qué significa el 80%
 
@@ -15,8 +17,19 @@ y queda evidencia; una pantalla existente o una prueba de backend no bastan.
 
 ## Preparar la aplicación completa
 
-1. Confirma que estás en `integration-s3` y que el árbol no contiene cambios de
-   otra tarea. Conserva tu `.env` local; no lo subas.
+1. Para pruebas provisionales, confirma que estás en la rama de corrección y
+   que el árbol no contiene cambios de otra tarea. Antes de las capturas finales,
+   actualiza `main` desde el remoto:
+
+   ```bash
+   git fetch origin
+   git switch main
+   git pull --ff-only origin main
+   git describe --tags --exact-match
+   ```
+
+   Conserva tu `.env` local; no lo subas. Si el arreglo aún no se ha promovido
+   hasta `main`, registra sus resultados como provisionales.
 2. Revoca/rota las credenciales compartidas anteriormente. Usa valores nuevos
    solo en `.env`; las pruebas E2E automatizadas no necesitan proveedores reales.
 3. Revisa en `.env` las cinco URLs de PostgreSQL, tokens internos compartidos
@@ -311,8 +324,9 @@ implementado parcialmente y validado por excepción.
 
 ## Matriz honesta contra los RF del documento
 
-Estado observado en el código de `integration-s3`; no sustituye la ejecución
-con usuarios ni la aceptación de interesados.
+Estado observado en el código revisado; no sustituye la ejecución con usuarios
+ni la aceptación de interesados. Al guardar capturas, indica la rama y el tag
+que validaste.
 
 | RF | Prueba visible o evidencia | Estado para aceptación manual |
 |---|---|---|

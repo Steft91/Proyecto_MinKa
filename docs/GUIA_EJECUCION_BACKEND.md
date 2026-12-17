@@ -12,8 +12,21 @@ git status --short --branch
 git check-ignore -v .env
 ```
 
-La rama de trabajo de esta revisión es `integration-s3`. `git check-ignore`
-debe confirmar que `.env` queda fuera de Git.
+Durante la revisión de errores puedes ejecutar estos pasos desde la rama de
+corrección en la que estás trabajando. Para las capturas finales de la versión
+que presentarás, actualiza y valida `main`:
+
+```bash
+git fetch origin
+git switch main
+git pull --ff-only origin main
+git describe --tags --exact-match
+```
+
+El último comando muestra el tag de la versión presentada. Si la rama de
+corrección todavía no se ha promovido a `main`, sus resultados son provisionales
+y no deben presentarse como evidencia de la versión etiquetada. El comando
+`git check-ignore` debe confirmar que `.env` queda fuera de Git.
 
 Las variables locales necesarias son `DATABASE_URL` y las cuatro URLs de base
 de datos `IDENTITY_DATABASE_URL`, `REGISTRATION_DATABASE_URL`,
