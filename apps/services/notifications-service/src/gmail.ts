@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 type Message = { to: string; subject: string; text: string };
 
 class GmailFailure extends Error {
@@ -6,6 +8,50 @@ class GmailFailure extends Error {
 
 export function gmailErrorCode(error: unknown): string {
   return error instanceof GmailFailure ? error.code : "GMAIL_DELIVERY_ERROR";
+}
+
+function wrapBase64(value: string): string {
+  return value.match(/.{1,76}/g)?.join("\r\n") ?? "";
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character] ?? character);
+}
+
+function brandedHtml({ subject, text }: Pick<Message, "subject" | "text">): string {
+  const paragraphs = text.split(/\r?\n\s*\r?\n/).map((paragraph) =>
+    `<p style="margin:0 0 16px;color:#43564f;font-size:16px;line-height:1.65;">${escapeHtml(paragraph).replace(/\r?\n/g, "<br>")}</p>`,
+  ).join("");
+  return `<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f1f5f1;font-family:Arial,Helvetica,sans-serif;color:#193b32;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">Notificación de MinKa: ${escapeHtml(subject)}</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f1f5f1;padding:32px 12px;">
+    <tr><td align="center">
+      <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #dce6de;border-radius:16px;overflow:hidden;">
+        <tr><td style="padding:24px 32px;background:#1f604d;color:#ffffff;">
+          <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+            <td style="width:42px;height:42px;border-radius:10px;background:#ffffff;color:#1f604d;font-size:28px;font-weight:bold;text-align:center;vertical-align:middle;">m</td>
+            <td style="padding-left:12px;color:#ffffff;font-size:24px;font-weight:bold;letter-spacing:-.5px;">MinKa</td>
+          </tr></table>
+          <p style="margin:10px 0 0;color:#e1f1e7;font-size:13px;letter-spacing:.3px;">COMUNIDAD EN ACCIÓN</p>
+        </td></tr>
+        <tr><td style="padding:32px;">
+          <p style="margin:0 0 8px;color:#39745f;font-size:12px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;">Aviso de MinKa</p>
+          <h1 style="margin:0 0 22px;color:#193b32;font-size:25px;line-height:1.3;">${escapeHtml(subject)}</h1>
+          ${paragraphs}
+        </td></tr>
+        <tr><td style="padding:20px 32px;background:#f7faf7;border-top:1px solid #e4ebe5;">
+          <p style="margin:0 0 6px;color:#39594d;font-size:13px;font-weight:bold;">MinKa · La Mena 2</p>
+          <p style="margin:0;color:#65776f;font-size:12px;line-height:1.55;">Este correo automático te informa sobre una cuenta o actividad de MinKa. Puedes consultar tus avisos al iniciar sesión en la plataforma. Por favor, no respondas a este mensaje.</p>
+        </td></tr>
+      </table>
+      <p style="margin:16px 0 0;color:#718078;font-size:11px;">MinKa · Comunidad en acción</p>
+    </td></tr>
+  </table>
+</body></html>`;
 }
 
 export function encodeMessage(sender: string, { to, subject, text }: Message): string {
@@ -22,10 +68,16 @@ export function encodeMessage(sender: string, { to, subject, text }: Message): s
   }
   if (chunk) words.push(chunk);
   const header = words.map((word) => `=?UTF-8?B?${Buffer.from(word).toString("base64")}?=`).join("\r\n ");
-  const body = Buffer.from(text.replace(/\r?\n/g, "\r\n")).toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
+  const boundary = `=_minka_${randomUUID().replaceAll("-", "")}`;
+  const plainBody = wrapBase64(Buffer.from(text.replace(/\r?\n/g, "\r\n")).toString("base64"));
+  const htmlBody = wrapBase64(Buffer.from(brandedHtml({ subject, text }), "utf8").toString("base64"));
   return Buffer.from([
-    `From: ${sender}`, `To: ${to}`, `Subject: ${header}`, "MIME-Version: 1.0",
-    'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", body,
+    `From: MinKa <${sender}>`,
+    `To: ${to}`, `Subject: ${header}`, "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`, "",
+    `--${boundary}`, 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", plainBody,
+    `--${boundary}`, 'Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", htmlBody,
+    `--${boundary}--`, "",
   ].join("\r\n")).toString("base64url");
 }
 

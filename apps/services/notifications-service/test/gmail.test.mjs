@@ -2,17 +2,29 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { encodeMessage, GmailSender, gmailErrorCode } from '../dist/gmail.js';
 
-test('codifica asunto y cuerpo en UTF-8 sin introducir encabezados', () => {
+test('envía un correo MinKa con texto alternativo y diseño HTML escapado', () => {
   const subject = 'Reprogramación de actividad 📅 · '.repeat(5).trim();
   const message = Buffer.from(encodeMessage('from@example.invalid', {
-    to: 'to@example.invalid', subject, text: 'Confirmación en La Mena 2.',
+    to: 'to@example.invalid', subject, text: '<Confirmación> en La Mena 2.',
   }), 'base64url').toString('utf8');
   const [headers, body] = message.split('\r\n\r\n');
   const decoded = [...headers.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)]
     .map((entry) => Buffer.from(entry[1], 'base64').toString('utf8')).join('');
   assert.equal(decoded, subject);
+  assert.match(headers, /From: .*MinKa.*<from@example\.invalid>/);
+  assert.match(headers, /Content-Type: multipart\/alternative;/);
   assert.match(headers, /Content-Transfer-Encoding: base64/);
-  assert.equal(Buffer.from(body, 'base64').toString('utf8'), 'Confirmación en La Mena 2.');
+  const boundary = headers.match(/boundary="([^"]+)"/)?.[1];
+  assert.ok(boundary);
+  const parts = body.split(`--${boundary}`).slice(1, -1).map((part) => {
+    const [partHeaders, encoded] = part.trim().split('\r\n\r\n');
+    return { headers: partHeaders, content: Buffer.from(encoded.replace(/\s/g, ''), 'base64').toString('utf8') };
+  });
+  assert.match(parts[0].headers, /text\/plain/);
+  assert.equal(parts[0].content, '<Confirmación> en La Mena 2.');
+  assert.match(parts[1].headers, /text\/html/);
+  assert.match(parts[1].content, /MinKa · La Mena 2/);
+  assert.match(parts[1].content, /&lt;Confirmación&gt; en La Mena 2\./);
 });
 
 test('renueva en un 401, reutiliza el token y conserva códigos sin datos sensibles', async (t) => {
