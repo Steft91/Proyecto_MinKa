@@ -7,21 +7,24 @@ test('envía un correo MinKa con texto alternativo y diseño HTML escapado', () 
   const message = Buffer.from(encodeMessage('from@example.invalid', {
     to: 'to@example.invalid', subject, text: '<Confirmación> en La Mena 2.',
   }), 'base64url').toString('utf8');
-  const [headers, body] = message.split('\r\n\r\n');
+  const headerEnd = message.indexOf('\r\n\r\n');
+  const headers = message.slice(0, headerEnd);
+  const body = message.slice(headerEnd + 4);
   const decoded = [...headers.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)]
     .map((entry) => Buffer.from(entry[1], 'base64').toString('utf8')).join('');
   assert.equal(decoded, subject);
   assert.match(headers, /From: .*MinKa.*<from@example\.invalid>/);
   assert.match(headers, /Content-Type: multipart\/alternative;/);
-  assert.match(headers, /Content-Transfer-Encoding: base64/);
   const boundary = headers.match(/boundary="([^"]+)"/)?.[1];
   assert.ok(boundary);
   const parts = body.split(`--${boundary}`).slice(1, -1).map((part) => {
     const [partHeaders, encoded] = part.trim().split('\r\n\r\n');
     return { headers: partHeaders, content: Buffer.from(encoded.replace(/\s/g, ''), 'base64').toString('utf8') };
   });
+  assert.match(parts[0].headers, /Content-Transfer-Encoding: base64/);
   assert.match(parts[0].headers, /text\/plain/);
   assert.equal(parts[0].content, '<Confirmación> en La Mena 2.');
+  assert.match(parts[1].headers, /Content-Transfer-Encoding: base64/);
   assert.match(parts[1].headers, /text\/html/);
   assert.match(parts[1].content, /MinKa · La Mena 2/);
   assert.match(parts[1].content, /&lt;Confirmación&gt; en La Mena 2\./);
