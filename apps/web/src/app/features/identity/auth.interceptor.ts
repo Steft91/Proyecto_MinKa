@@ -8,7 +8,7 @@ import { AuthSessionService } from './auth-session.service';
 export const authInterceptor: HttpInterceptorFn = (request, next) => {
   const document = inject(DOCUMENT);
   const url = new URL(request.url, document.baseURI);
-  const protectedPath = /^\/api\/v1\/(?:auth\/me|profile\/me|(?:proposals|notifications|reassignments|registrations|admin)(?:\/.*)?|activities\/[^/]+\/(?:management|reschedule|cancel|registrations))$/;
+  const protectedPath = /^\/api\/v1\/(?:auth\/me|profile\/me|(?:proposals|notifications|reassignments|registrations|reputation|admin)(?:\/.*)?|activities\/[^/]+\/(?:management|reschedule|cancel|registrations|attendance(?:\/(?:open|qr|scan|exceptions|close|finalize))?))$/;
   if (url.origin !== document.location.origin || !protectedPath.test(url.pathname)) {
     return next(request);
   }

@@ -69,6 +69,48 @@ test('HU09 reserva y cancela desde Angular con estado y cupos visibles', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test('una inscripción pendiente por suspensión puede cancelarse antes del inicio y libera el cupo', async ({ page }) => {
+  let registration: RegistrationSummary = {
+    id_inscripcion: 'pending-booking', id_usuario: user.id_usuario, id_actividad: 'activity-pending',
+    estado: 'pendiente_suspension', inscrita_en: new Date().toISOString(), cancelada_en: null, penalizacion_pendiente: false,
+    actividad: { titulo: 'Actividad futura', inicio: new Date(Date.now() + 3600000).toISOString(), publicada: true },
+  };
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice('/api/v1'.length);
+    if (path === '/auth/me') return route.fulfill({ json: user });
+    if (path === '/registrations/me') return route.fulfill({ json: [registration] });
+    if (request.method() === 'DELETE') {
+      registration = { ...registration, estado: 'cancelada_ciudadano' };
+      return route.fulfill({ json: registration });
+    }
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto('/mis-inscripciones');
+  await expect(page.getByText('Tu cuenta está suspendida y el cupo sigue reservado. Puedes liberar esta inscripción antes del inicio sin penalización adicional.')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancelar inscripción' }).click();
+  await expect(page.getByText('La cancelación liberará tu cupo sin penalización adicional.')).toBeVisible();
+  await page.getByRole('button', { name: 'Confirmar cancelación' }).click();
+  await expect(page.getByText('Cancelada por ti')).toBeVisible();
+});
+
+test('Mis inscripciones ocultan la cancelación voluntaria cuando la actividad ya inició', async ({ page }) => {
+  const registration: RegistrationSummary = {
+    id_inscripcion: 'started-booking', id_usuario: user.id_usuario, id_actividad: 'activity-started',
+    estado: 'activa', inscrita_en: new Date().toISOString(), cancelada_en: null, penalizacion_pendiente: false,
+    actividad: { titulo: 'Actividad iniciada', inicio: new Date(Date.now() - 3600000).toISOString(), publicada: true },
+  };
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname.slice('/api/v1'.length);
+    if (path === '/auth/me') return route.fulfill({ json: user });
+    if (path === '/registrations/me') return route.fulfill({ json: [registration] });
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto('/mis-inscripciones');
+  await expect(page.getByText('La actividad ya inició; la cancelación voluntaria está cerrada.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cancelar inscripción' })).toHaveCount(0);
+});
+
 test('el formulario permite seleccionar coordenadas en el mapa o mediante ubicación', async ({ page, context }) => {
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ latitude: -0.256, longitude: -78.55 });

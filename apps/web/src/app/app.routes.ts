@@ -1,5 +1,5 @@
 import { Routes } from '@angular/router';
-import { requireAdministrator, requireSession } from './features/identity/session.guard';
+import { requireAdministrator, requireCitizen, requireSession } from './features/identity/session.guard';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'actividades' },
@@ -24,7 +24,7 @@ export const routes: Routes = [
   },
   {
     path: 'mis-inscripciones',
-    canActivate: [requireSession],
+    canActivate: [requireCitizen],
     loadComponent: () => import('./features/registrations/my-registrations.component')
       .then((m) => m.MyRegistrationsComponent),
   },
@@ -50,25 +50,37 @@ export const routes: Routes = [
       import('./features/activity-changes/activity-changes.component').then((m) => m.ActivityChangesComponent),
   },
   {
+    path: 'actividades/:id/asistencia',
+    canActivate: [requireSession],
+    loadComponent: () => import('./features/attendance/attendance-management.component')
+      .then((m) => m.AttendanceManagementComponent),
+  },
+  {
+    path: 'actividades/:id/asistencia/registrar',
+    canActivate: [requireSession],
+    loadComponent: () => import('./features/attendance/attendance-scan.component')
+      .then((m) => m.AttendanceScanComponent),
+  },
+  {
     path: 'actividades/:id',
     loadComponent: () =>
       import('./features/catalog/activity-detail.component').then((m) => m.ActivityDetailComponent),
   },
   {
     path: 'propuestas/nueva',
-    canActivate: [requireSession],
+    canActivate: [requireCitizen],
     loadComponent: () =>
       import('./features/proposals/proposal-form.component').then((m) => m.ProposalFormComponent),
   },
   {
     path: 'mis-propuestas',
-    canActivate: [requireSession],
+    canActivate: [requireCitizen],
     loadComponent: () =>
       import('./features/proposals/my-proposals.component').then((m) => m.MyProposalsComponent),
   },
   {
     path: 'mis-propuestas/:id/editar',
-    canActivate: [requireSession],
+    canActivate: [requireCitizen],
     loadComponent: () =>
       import('./features/proposals/proposal-form.component').then((m) => m.ProposalFormComponent),
   },
@@ -95,6 +107,12 @@ export const routes: Routes = [
       import('./features/admin-review/review-detail.component').then(
         (m) => m.ReviewDetailComponent,
       ),
+  },
+  {
+    path: 'administracion/asistencia',
+    canActivate: [requireAdministrator],
+    loadComponent: () => import('./features/attendance/admin-attendance.component')
+      .then((m) => m.AdminAttendanceComponent),
   },
   { path: '**', redirectTo: 'actividades' },
 ];

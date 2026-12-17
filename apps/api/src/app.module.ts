@@ -11,6 +11,8 @@ import { EvaluationResultsModule } from './modules/evaluation-results/evaluation
 import { ActivityLifecycleModule } from './modules/activity-lifecycle/activity-lifecycle.module.js';
 import { IdentityModule } from './modules/identity/identity.module.js';
 import { RegistrationGatewayModule } from './modules/registration-gateway/registration-gateway.module.js';
+import { AttendanceModule } from './modules/attendance/attendance.module.js';
+import { ReputationModule } from './modules/reputation/reputation.module.js';
 
 @Module({
   imports: [
@@ -22,6 +24,8 @@ import { RegistrationGatewayModule } from './modules/registration-gateway/regist
     EvaluationResultsModule,
     IdentityModule,
     RegistrationGatewayModule,
+    AttendanceModule,
+    ReputationModule,
     ActivityLifecycleModule,
   ],
   controllers: [AppController, HealthController],

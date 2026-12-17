@@ -22,7 +22,11 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { NotificationEventsService } from '../notification-events/notification-events.service.js';
 
 type PublicationRow = Prisma.PropuestaGetPayload<{
-  include: { categoria: true; actividad: true };
+  include: {
+    categoria: true;
+    actividad: true;
+    propuesta_origen: { select: { inicio_previsto: true; fin_previsto: true } };
+  };
 }>;
 
 @Injectable()
@@ -45,6 +49,19 @@ export class AdminReviewService {
     return Promise.all(
       rows.map((row) => this.getDetail(sesion, row.id_propuesta)),
     );
+  }
+
+  async listApprovedByAi(sesion?: SesionActual): Promise<PropuestaRevision[]> {
+    this.access.assertAdmin(await this.proposals.getCurrentSession(sesion));
+    const rows = await this.prisma.client.propuesta.findMany({
+      where: { estado: 'aprobada' },
+      orderBy: [{ actualizada_en: 'desc' }, { id_propuesta: 'asc' }],
+      select: { id_propuesta: true },
+    });
+    const details = await Promise.all(
+      rows.map((row) => this.getDetail(sesion, row.id_propuesta)),
+    );
+    return details.filter((proposal) => proposal.evaluacion?.resultado === 'favorable');
   }
 
   async getDetail(
@@ -123,6 +140,7 @@ export class AdminReviewService {
         include: {
           categoria: true,
           actividad: true,
+          propuesta_origen: { select: { inicio_previsto: true, fin_previsto: true } },
           evaluaciones: { orderBy: { registrada_en: 'desc' } },
         },
       });
@@ -273,6 +291,70 @@ export class AdminReviewService {
       version_actual: _version,
       ...snapshot
     } = evaluable;
+    if (row.id_propuesta_origen) {
+      const original = await tx.actividad.findUnique({
+        where: { id_propuesta: row.id_propuesta_origen },
+      });
+      if (!original || original.estado !== 'publicada') {
+        throw new ConflictException({
+          codigo: 'ACTIVIDAD_ORIGEN_NO_DISPONIBLE',
+          mensaje: 'La actividad original ya no está disponible para reprogramarse.',
+        });
+      }
+      const previousContent = original.contenido_aprobado_json as Record<string, unknown>;
+      const previousStart = typeof previousContent.inicio_previsto === 'string'
+        ? previousContent.inicio_previsto
+        : row.propuesta_origen?.inicio_previsto.toISOString();
+      const previousEnd = typeof previousContent.fin_previsto === 'string'
+        ? previousContent.fin_previsto
+        : row.propuesta_origen?.fin_previsto.toISOString();
+      if (!previousStart || !previousEnd) {
+        throw new ConflictException({ codigo: 'HORARIO_ORIGINAL_NO_DISPONIBLE', mensaje: 'No se pudo recuperar el horario anterior de la actividad.' });
+      }
+      const activity = await tx.actividad.update({
+        where: { id_actividad: original.id_actividad },
+        data: {
+          version_publicada: { increment: 1 },
+          contenido_aprobado_json: snapshot,
+          reprogramada_en: new Date(),
+          horario_anterior_json: { inicio_previsto: previousStart, fin_previsto: previousEnd },
+        },
+      });
+      await this.audit.record({
+        id_actor: actorId,
+        entidad_afectada: 'actividad',
+        identificador_afectado: activity.id_actividad,
+        accion: 'actividad_reprogramada',
+        estado_anterior: 'publicada',
+        estado_nuevo: 'publicada',
+        motivo,
+        metadatos_json: {
+          id_propuesta_reprogramacion: row.id_propuesta,
+          horario_anterior: { inicio_previsto: previousStart, fin_previsto: previousEnd },
+          horario_nuevo: { inicio_previsto: snapshot.inicio_previsto, fin_previsto: snapshot.fin_previsto },
+        },
+        evento_clave: `actividad:${activity.id_actividad}:reprogramada:${row.id_propuesta}`,
+      }, tx);
+      const registrations = await tx.inscripcion.findMany({
+        where: { id_actividad: activity.id_actividad, estado: { in: ['activa', 'pendiente_suspension'] } },
+        select: { id_usuario: true, id_inscripcion: true },
+      });
+      for (const registration of registrations) {
+        await this.notifications.enqueue({
+          evento_clave: `actividad:${activity.id_actividad}:reprogramada:${row.id_propuesta}:${registration.id_usuario}`,
+          tipo_evento: 'actividad_reprogramada',
+          id_destinatario: registration.id_usuario,
+          id_actividad: activity.id_actividad,
+          id_inscripcion: registration.id_inscripcion,
+          id_propuesta: row.id_propuesta,
+          titulo: 'Actividad reprogramada',
+          mensaje: `La actividad ahora se realizará el ${new Date(String(snapshot.inicio_previsto)).toLocaleString('es-EC', { timeZone: 'America/Guayaquil' })}. ${motivo}`,
+          ocurrido_en: new Date().toISOString(),
+        }, tx);
+      }
+      return activity;
+    }
+
     const activity = await tx.actividad.create({
       data: {
         id_propuesta: row.id_propuesta,

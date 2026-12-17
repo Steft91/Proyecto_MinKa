@@ -44,6 +44,30 @@ enum EstadoInscripcion {
   @@map("estado_inscripcion")
 }
 
+enum HitoAsistencia {
+  entrada
+  salida
+  finalizacion
+
+  @@map("hito_asistencia")
+}
+
+enum ResultadoFinalizacion {
+  participacion_completa
+  asistencia_sin_actividad
+  inasistencia_confirmada
+
+  @@map("resultado_finalizacion")
+}
+
+enum EstadoExcepcionAsistencia {
+  pendiente
+  aprobada
+  rechazada
+
+  @@map("estado_excepcion_asistencia")
+}
+
 model Persona {
   id_persona        String   @id @default(uuid()) @db.Uuid
   nombres           String?  @db.VarChar(120)
@@ -77,6 +101,11 @@ model Usuario {
   auditorias           RegistroAuditoria[]
   revisiones           RevisionAdministrativa[]
   eventos_notificacion EventoNotificacion[]
+  excepciones_asistencia_reportadas ExcepcionAsistencia[] @relation("AsistenciaReportadaPor")
+  excepciones_asistencia_resueltas ExcepcionAsistencia[] @relation("AsistenciaResueltaPor")
+  excepciones_asistencia_recibidas ExcepcionAsistencia[] @relation("AsistenciaAfectado")
+  codigos_qr_asistencia_emitidos CodigoQrAsistencia[] @relation("QrAsistenciaEmisor")
+  marcas_qr_asistencia RegistroQrAsistencia[]
 
   @@map("usuario")
 }
@@ -313,6 +342,8 @@ model Actividad {
   estado                  EstadoActividad @default(publicada)
   version_publicada       Int
   contenido_aprobado_json Json
+  reprogramada_en         DateTime?       @db.Timestamptz(3)
+  horario_anterior_json   Json?
   publicada_en            DateTime        @default(now()) @db.Timestamptz(3)
   finalizada_en           DateTime?       @db.Timestamptz(3)
   cancelada_en            DateTime?       @db.Timestamptz(3)
@@ -325,9 +356,81 @@ model Actividad {
   organizador_actual      Usuario         @relation(fields: [id_organizador_actual], references: [id_usuario], onDelete: Restrict)
   inscripciones           Inscripcion[]
   reasignaciones          ReasignacionActividad[]
+  sesion_asistencia       SesionAsistencia?
+  excepciones_asistencia  ExcepcionAsistencia[]
+  codigos_qr_asistencia  CodigoQrAsistencia[]
+  marcas_qr_asistencia   RegistroQrAsistencia[]
 
   @@index([id_organizador_actual])
   @@map("actividad")
+}
+
+model SesionAsistencia {
+  id_sesion       String    @id @default(uuid()) @db.Uuid
+  id_actividad    String    @unique @db.Uuid
+  abierta_en      DateTime  @default(now()) @db.Timestamptz(3)
+  cerrada_en      DateTime? @db.Timestamptz(3)
+  abierta_por     String    @db.Uuid
+  actividad      Actividad @relation(fields: [id_actividad], references: [id_actividad], onDelete: Restrict)
+
+  @@map("sesion_asistencia")
+}
+
+model ExcepcionAsistencia {
+  id_excepcion       String                    @id @default(uuid()) @db.Uuid
+  id_actividad       String                    @db.Uuid
+  id_usuario         String                    @db.Uuid
+  hito               HitoAsistencia
+  resultado_finalizacion ResultadoFinalizacion?
+  estado             EstadoExcepcionAsistencia @default(pendiente)
+  motivo             String                    @db.VarChar(500)
+  testigo            String                    @db.VarChar(120)
+  evidencia          String                    @db.VarChar(1200)
+  reportada_por      String                    @db.Uuid
+  resuelta_por       String?                   @db.Uuid
+  decision_motivo    String?                   @db.VarChar(500)
+  reportada_en       DateTime                  @default(now()) @db.Timestamptz(3)
+  resuelta_en        DateTime?                 @db.Timestamptz(3)
+  actividad          Actividad                 @relation(fields: [id_actividad], references: [id_actividad], onDelete: Restrict)
+  reportante         Usuario                   @relation("AsistenciaReportadaPor", fields: [reportada_por], references: [id_usuario], onDelete: Restrict)
+  participante       Usuario                   @relation("AsistenciaAfectado", fields: [id_usuario], references: [id_usuario], onDelete: Restrict)
+  revisor            Usuario?                  @relation("AsistenciaResueltaPor", fields: [resuelta_por], references: [id_usuario], onDelete: Restrict)
+
+  @@index([estado, reportada_en])
+  @@index([id_actividad, id_usuario])
+  @@map("excepcion_asistencia")
+}
+
+model CodigoQrAsistencia {
+  id_codigo       String         @id @default(uuid()) @db.Uuid
+  id_actividad    String         @db.Uuid
+  hito            HitoAsistencia
+  token_hash      String         @unique @db.Char(64)
+  emitido_por     String         @db.Uuid
+  emitido_en      DateTime       @default(now()) @db.Timestamptz(3)
+  vence_en        DateTime       @db.Timestamptz(3)
+  revocado_en     DateTime?      @db.Timestamptz(3)
+  actividad       Actividad      @relation(fields: [id_actividad], references: [id_actividad], onDelete: Restrict)
+  emisor          Usuario        @relation("QrAsistenciaEmisor", fields: [emitido_por], references: [id_usuario], onDelete: Restrict)
+
+  @@index([id_actividad, hito, vence_en])
+  @@map("codigo_qr_asistencia")
+}
+
+model RegistroQrAsistencia {
+  id_registro     String         @id @default(uuid()) @db.Uuid
+  id_actividad    String         @db.Uuid
+  id_usuario      String         @db.Uuid
+  hito            HitoAsistencia
+  distancia_m     Float
+  precision_m     Float
+  registrado_en   DateTime       @default(now()) @db.Timestamptz(3)
+  actividad       Actividad      @relation(fields: [id_actividad], references: [id_actividad], onDelete: Restrict)
+  usuario         Usuario        @relation(fields: [id_usuario], references: [id_usuario], onDelete: Restrict)
+
+  @@unique([id_actividad, id_usuario, hito])
+  @@index([id_actividad, hito])
+  @@map("registro_qr_asistencia")
 }
 
 model Inscripcion {

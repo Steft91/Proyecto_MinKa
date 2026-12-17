@@ -62,7 +62,12 @@ describe('Sesión HTTP de MinKa', () => {
 
   it('adjunta el token a las cinco peticiones afectadas y lo excluye de otras API y servicios externos', () => {
     sessionStorage.setItem(tokenKey, 'token');
-    const own = ['/proposals/me', '/proposals/eligibility', '/notifications', '/reassignments/me', '/admin/proposals/review'];
+    const own = [
+      '/proposals/me', '/proposals/eligibility', '/notifications', '/reassignments/me', '/admin/proposals/review',
+      '/activities/123/attendance', '/activities/123/attendance/open', '/activities/123/attendance/qr',
+      '/activities/123/attendance/scan', '/activities/123/attendance/exceptions', '/activities/123/attendance/close',
+      '/activities/123/attendance/finalize',
+    ];
     for (const path of own) {
       const url = '/api/v1' + path;
       http.get(url).subscribe();

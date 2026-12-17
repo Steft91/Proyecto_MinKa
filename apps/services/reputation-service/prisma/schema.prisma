@@ -13,6 +13,7 @@ enum TipoMovimiento {
   participacion
   cancelacion_tardia
   inasistencia
+  asistencia_sin_actividad
   correccion
 
   @@map("tipo_movimiento")

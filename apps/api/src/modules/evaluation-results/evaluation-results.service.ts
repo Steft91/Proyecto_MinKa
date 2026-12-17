@@ -79,7 +79,11 @@ export class EvaluationResultsService {
       await tx.$queryRaw`SELECT id_propuesta FROM propuesta WHERE id_propuesta = ${input.id_propuesta}::uuid FOR UPDATE`;
       const row = await tx.propuesta.findUniqueOrThrow({
         where: { id_propuesta: input.id_propuesta },
-        include: { categoria: true, actividad: true },
+        include: {
+          categoria: true,
+          actividad: true,
+          propuesta_origen: { select: { inicio_previsto: true, fin_previsto: true } },
+        },
       });
       if (row.version_actual !== input.version_propuesta)
         throw new ConflictException({

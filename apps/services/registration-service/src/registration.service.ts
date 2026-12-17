@@ -53,6 +53,17 @@ function assertCurrentEligibility(
 export class RegistrationService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async getAttendanceRoster(activityId: string) {
+    return this.prisma.client.inscripcion.findMany({
+      where: {
+        id_actividad: activityId,
+        estado: ACTIVE_STATUS,
+      },
+      orderBy: [{ inscrita_en: "asc" }, { id_inscripcion: "asc" }],
+      select: { id_inscripcion: true, id_usuario: true, estado: true },
+    });
+  }
+
   async getAvailability(ids: string[]) {
     const rows = await this.prisma.client.proyeccionActividad.findMany({
       where: { id_actividad: { in: ids }, publicada: true, inicio: { gt: new Date() } },
@@ -386,7 +397,15 @@ export class RegistrationService {
     registrationId: string,
     input?: CancelRegistrationDto,
   ) {
-    const official = await readOfficialEligibility(userId);
+    const initial = await this.prisma.client.inscripcion.findUnique({
+      where: { id_inscripcion: registrationId },
+      select: { estado: true, id_usuario: true },
+    });
+    if (!initial) throw new NotFoundException("Inscripción no encontrada.");
+    if (initial.id_usuario !== userId)
+      throw new ForbiddenException("No puedes cancelar una inscripción ajena.");
+    const initialPendingSuspension = initial.estado === PENDING_SUSPENSION;
+    const official = initialPendingSuspension ? undefined : await readOfficialEligibility(userId);
     return this.prisma.client.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id_usuario FROM elegibilidad_usuario_proyeccion WHERE id_usuario = ${userId}::uuid FOR UPDATE`;
       await tx.$queryRaw`SELECT id_inscripcion FROM inscripcion WHERE id_inscripcion = ${registrationId}::uuid FOR UPDATE`;
@@ -400,19 +419,30 @@ export class RegistrationService {
         throw new ForbiddenException(
           "No puedes cancelar una inscripción ajena.",
         );
-      const eligibility = await tx.proyeccionElegibilidad.findUnique({
-        where: { id_usuario: userId },
-      });
-      if ((official && !isEligible(official)) || !eligibility || !isEligible(eligibility)) {
-        throw new ForbiddenException(
-          "Tu cuenta debe estar activa, tener el perfil completo y ser mayor de edad para cancelar una inscripción.",
-        );
-      }
-      assertCurrentEligibility(official, eligibility);
-      if (registration.estado !== ACTIVE_STATUS)
+      const pendingSuspension = registration.estado === PENDING_SUSPENSION;
+      if (!pendingSuspension && registration.estado !== ACTIVE_STATUS)
         throw new ConflictException("La inscripción ya no está activa.");
 
       const now = new Date();
+      if (registration.actividad.inicio.getTime() <= now.getTime()) {
+        throw new ConflictException({
+          codigo: "CANCELACION_CERRADA",
+          mensaje: "No se puede cancelar una inscripción cuando la actividad ya inició.",
+        });
+      }
+      if (!pendingSuspension) {
+        const eligibility = await tx.proyeccionElegibilidad.findUnique({
+          where: { id_usuario: userId },
+        });
+        if ((official && !isEligible(official)) || !eligibility || !isEligible(eligibility)) {
+          throw new ForbiddenException(
+            "Tu cuenta debe estar activa, tener el perfil completo y ser mayor de edad para cancelar una inscripción.",
+          );
+        }
+        assertCurrentEligibility(official, eligibility);
+      } else if (!initialPendingSuspension) {
+        throw new ConflictException("La inscripción cambió de estado; vuelve a consultar tus inscripciones.");
+      }
       const late = withinLateCancellationWindow(registration.actividad.inicio, now);
       const updated = await tx.inscripcion.update({
         where: { id_inscripcion: registrationId },
@@ -420,7 +450,7 @@ export class RegistrationService {
           estado: CANCELLED_BY_USER,
           cancelada_en: now,
           motivo_cancelacion: input?.motivo?.trim() || null,
-          penalizacion_pendiente: late && !registration.penalizacion_confirmada_en,
+          penalizacion_pendiente: !pendingSuspension && late && !registration.penalizacion_confirmada_en,
         },
       });
       await tx.eventoOutbox.create({
@@ -433,7 +463,7 @@ export class RegistrationService {
             registrationId,
             userId,
             activityId: registration.id_actividad,
-            lateCancellation: late,
+            lateCancellation: !pendingSuspension && late,
             activityStartsAt: registration.actividad.inicio.toISOString(),
             reason: input?.motivo?.trim() || null,
           },

@@ -9,6 +9,7 @@ import type { ActividadPublica, FiltrosCatalogo } from '@minka/contracts';
   template: `
     <article class="activity-card">
       <span class="category-tag">{{ categoryName() }}</span>
+      @if (activity().reprogramada_en) { <span class="category-tag">Reprogramada</span> }
       <h2>
         <a [routerLink]="['/actividades', activity().id_actividad]" [queryParams]="filters()">{{
           activity().titulo

@@ -3,7 +3,7 @@ import { Prisma } from "./generated/prisma/client.js";
 import { PrismaService } from "./database/prisma.service.js";
 import { isUUID } from "class-validator";
 
-type Movement = { id_usuario: string; evento_clave: string; tipo: "participacion" | "cancelacion_tardia" | "inasistencia" | "correccion"; puntos_delta: number; estrellas_delta_tenths: number; motivo?: string };
+type Movement = { id_usuario: string; evento_clave: string; tipo: "participacion" | "asistencia_sin_actividad" | "cancelacion_tardia" | "inasistencia" | "correccion"; puntos_delta: number; estrellas_delta_tenths: number; motivo?: string };
 
 @Injectable()
 export class ReputationService {
@@ -18,6 +18,7 @@ export class ReputationService {
   }
   async apply(input: Movement) {
     if (input.tipo === "participacion" && (input.puntos_delta !== 10 || input.estrellas_delta_tenths !== 5)) throw new ConflictException("La participación completada aplica +10 puntos y +0.5 estrellas.");
+    if (input.tipo === "asistencia_sin_actividad" && (input.puntos_delta !== -2 || input.estrellas_delta_tenths !== 0)) throw new ConflictException("La asistencia sin actividad aplica -2 puntos y no modifica estrellas.");
     if (input.tipo === "cancelacion_tardia" && (input.puntos_delta !== 0 || input.estrellas_delta_tenths !== -5)) throw new ConflictException("La cancelación tardía aplica -0.5 estrellas.");
     if (input.tipo === "cancelacion_tardia") {
       const id = input.evento_clave.match(/^registration:([^:]+):late-cancellation$/)?.[1];

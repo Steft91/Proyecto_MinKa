@@ -10,7 +10,9 @@ import { registrationError, registrationLabels, RegistrationsApiService } from '
   imports: [RouterLink],
   template: `
     <section class="registration-actions" aria-label="Inscripción">
-      @if (!auth.session()) {
+      @if (auth.canAdminister()) {
+        <p class="form-help">La cuenta de administración puede consultar actividades, pero no inscribirse como participante.</p>
+      } @else if (!auth.session()) {
         <a class="detail-link" routerLink="/iniciar-sesion">Inicia sesión para inscribirte</a>
       } @else if (loading()) {
         <p role="status">Consultando tu inscripción…</p>
@@ -42,6 +44,7 @@ export class RegisterButtonComponent {
   protected readonly error = signal('');
   protected readonly restriction = computed(() => {
     const session = this.auth.session();
+    if (this.auth.canAdminister()) return 'La cuenta de administración no puede inscribirse como participante.';
     if (!session || session.estado !== 'activo') return 'Tu cuenta debe estar activa.';
     if (!session.perfil_completo || !session.mayor_edad) return 'Completa tu perfil y verifica que seas mayor de edad.';
     const status = this.entry()?.estado;
@@ -56,7 +59,7 @@ export class RegisterButtonComponent {
     effect((cleanup) => {
       const id = this.activityId();
       this.entry.set(null);
-      if (!this.auth.session()) return;
+      if (!this.auth.session() || this.auth.canAdminister()) return;
       this.loading.set(true);
       const request = this.api.mine().pipe(finalize(() => this.loading.set(false))).subscribe({
         next: (rows) => this.entry.set(rows.find((row) => row.id_actividad === id) ?? null),
@@ -69,7 +72,7 @@ export class RegisterButtonComponent {
   private readonly activityId = computed(() => this.activity().id_actividad);
 
   protected register(): void {
-    if (this.saving() || this.restriction() || this.entry()?.estado === 'activa' ||
+    if (this.auth.canAdminister() || this.saving() || this.restriction() || this.entry()?.estado === 'activa' ||
         this.entry()?.estado === 'pendiente_suspension') return;
     this.saving.set(true);
     this.error.set('');

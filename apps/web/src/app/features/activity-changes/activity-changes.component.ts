@@ -23,6 +23,9 @@ import { ActivityChangesApiService } from './activity-changes-api.service';
           <h2>{{ current.titulo }}</h2>
           <p>Horario de la actividad: {{ current.inicio_previsto | date: 'd MMM y, HH:mm' : '-0500' }}
             a {{ current.fin_previsto | date: 'd MMM y, HH:mm' : '-0500' }} (Ecuador continental).</p>
+          @if (current.puede_gestionar_asistencia) {
+            <p><a class="button-primary button-link" [routerLink]="['/actividades', current.id_actividad, 'asistencia']">Abrir registro de asistencia</a></p>
+          }
         </header>
         @if (current.estado === 'cancelada') {
           <div class="notice" role="status"><strong>Actividad cancelada.</strong> {{ current.motivo_cancelacion }}</div>

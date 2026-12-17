@@ -24,6 +24,14 @@
       </header>
       <div class="detail-layout">
         <div class="detail-description">
+          @if (activity.reprogramada_en && activity.horario_anterior) {
+            <div class="notice" role="status">
+              <strong>Actividad reprogramada.</strong>
+              El horario cambió de {{ activity.horario_anterior.inicio_previsto | date: 'd MMM y, HH:mm' : '-0500' }}
+              a {{ activity.horario_anterior.fin_previsto | date: 'd MMM y, HH:mm' : '-0500' }}.
+              El nuevo horario es el que aparece en los detalles.
+            </div>
+          }
           <h2>Sobre la actividad</h2>
           <p>{{ activity.descripcion }}</p>
           <h2>Finalidad comunitaria</h2>

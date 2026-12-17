@@ -90,4 +90,23 @@ export class RegistrationClient {
     }
     return capacities;
   }
+
+  async attendanceRoster(activityId: string): Promise<Array<{
+    id_inscripcion: string;
+    id_usuario: string;
+    estado: 'activa';
+  }>> {
+    const result = await this.request(`internal/activities/${activityId}/attendance-roster`, 'GET');
+    if (!Array.isArray(result)) {
+      throw new ServiceUnavailableException('No se pudo cargar la lista de participantes.');
+    }
+    return result.filter((row): row is {
+      id_inscripcion: string;
+      id_usuario: string;
+      estado: 'activa';
+    } => !!row && typeof row === 'object' && 'id_inscripcion' in row &&
+      typeof row.id_inscripcion === 'string' && 'id_usuario' in row &&
+      typeof row.id_usuario === 'string' && 'estado' in row &&
+      row.estado === 'activa');
+  }
 }

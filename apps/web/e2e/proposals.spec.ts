@@ -132,7 +132,11 @@ test.beforeEach(async ({ page }, testInfo) => {
       url: apiUrl + url.pathname + url.search,
       headers: { ...route.request().headers(), authorization: 'Bearer owner' },
     });
-    await route.fulfill({ response });
+    const status = response.status();
+    const headers = response.headers();
+    const body = await response.body();
+    await response.dispose();
+    await route.fulfill({ status, headers, body });
   });
 });
 

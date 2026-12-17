@@ -33,13 +33,22 @@ import { registrationError, registrationLabels, RegistrationsApiService } from '
                 @if (activity.publicada) {
                   <a class="detail-link" [routerLink]="['/actividades', row.id_actividad]">Ver actividad</a>
                 }
+                @if (canRegisterAttendance(row)) {
+                  <a class="detail-link" [routerLink]="['/actividades', row.id_actividad, 'asistencia', 'registrar']">Registrar asistencia con QR y GPS</a>
+                }
               }
               @if (row.penalizacion_pendiente) { <p>Cancelación tardía: ajuste de reputación pendiente.</p> }
+              @if (row.estado === 'pendiente_suspension') {
+                <p>Tu cuenta está suspendida y el cupo sigue reservado. Puedes liberar esta inscripción antes del inicio sin penalización adicional.</p>
+              }
+              @if (activityStarted(row) && (row.estado === 'activa' || row.estado === 'pendiente_suspension')) {
+                <p>La actividad ya inició; la cancelación voluntaria está cerrada.</p>
+              }
             </div>
-            @if (row.estado === 'activa') {
+            @if (canCancel(row)) {
               @if (confirming() === row.id_inscripcion) {
                 <div>
-                  <p>Si cancelas dentro de las 24 horas previas, se aplicará la regla de cancelación tardía.</p>
+                  <p>{{ row.estado === 'pendiente_suspension' ? 'La cancelación liberará tu cupo sin penalización adicional.' : 'Si cancelas dentro de las 24 horas previas, se aplicará la regla de cancelación tardía.' }}</p>
                   <label for="registration-reason">Motivo (opcional)</label>
                   <input id="registration-reason" maxlength="255" #reason />
                   <button type="button" class="button-primary" (click)="cancel(row, reason.value)" [disabled]="busy()">Confirmar cancelación</button>
@@ -73,6 +82,22 @@ export class MyRegistrationsComponent {
     this.api.mine().pipe(finalize(() => this.loading.set(false))).subscribe({
       next: (rows) => this.rows.set(rows), error: (error: unknown) => this.error.set(registrationError(error)),
     });
+  }
+
+  protected canCancel(row: RegistrationSummary): boolean {
+    return (row.estado === 'activa' || row.estado === 'pendiente_suspension')
+      && !!row.actividad
+      && Date.parse(row.actividad.inicio) > Date.now();
+  }
+
+  protected activityStarted(row: RegistrationSummary): boolean {
+    return !!row.actividad && Date.parse(row.actividad.inicio) <= Date.now();
+  }
+
+  protected canRegisterAttendance(row: RegistrationSummary): boolean {
+    if (row.estado !== 'activa' || !row.actividad?.publicada) return false;
+    const now = Date.now();
+    return Date.parse(row.actividad.inicio) <= now;
   }
 
   protected cancel(row: RegistrationSummary, reason: string): void {

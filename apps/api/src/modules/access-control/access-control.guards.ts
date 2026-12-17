@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   ParseUUIDPipe,
 } from '@nestjs/common';
@@ -25,9 +26,11 @@ export class ProposerGuard implements CanActivate {
   constructor(private readonly accessControl: AccessControlService) {}
 
   canActivate(context: ExecutionContext): boolean {
-    this.accessControl.assertCanPropose(
-      context.switchToHttp().getRequest<SessionRequest>().sesion,
-    );
+    const session = context.switchToHttp().getRequest<SessionRequest>().sesion;
+    this.accessControl.assertCanPropose(session);
+    if (session.roles.includes('administrador')) {
+      throw new ForbiddenException({ codigo: 'ADMINISTRADOR_NO_PROPONE', mensaje: 'La cuenta de administración no puede presentar propuestas ciudadanas.' });
+    }
     return true;
   }
 }

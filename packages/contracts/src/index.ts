@@ -17,6 +17,18 @@ export interface SesionActual {
   estrellas: number;
 }
 
+export interface MovimientoReputacionPersonal {
+  id_movimiento: string;
+  creado_en: string;
+  tipo: 'participacion' | 'asistencia_sin_actividad' | 'cancelacion_tardia' | 'inasistencia' | 'correccion';
+  actividad: string;
+  explicacion: string;
+  puntos_delta: number;
+  estrellas_delta: number;
+  puntos_despues: number;
+  estrellas_despues: number;
+}
+
 export interface PerfilIdentidad {
   nombres: string | null;
   apellidos: string | null;
@@ -121,6 +133,8 @@ export interface ActividadPublica extends ContenidoActividadPublicada {
   version_publicada: number;
   estado: "publicada";
   cupos_disponibles: number;
+  reprogramada_en: string | null;
+  horario_anterior: { inicio_previsto: string; fin_previsto: string } | null;
 }
 
 export interface ReprogramarActividad {
@@ -155,6 +169,70 @@ export interface GestionActividad {
   puede_administrar: boolean;
   inicio_previsto: string;
   fin_previsto: string;
+  puede_gestionar_asistencia?: boolean;
+}
+
+export type HitoAsistencia = "entrada" | "salida" | "finalizacion";
+export type HitoQrAsistencia = "entrada" | "salida";
+export type EstadoExcepcionAsistencia = "pendiente" | "aprobada" | "rechazada";
+export type ResultadoFinalizacion = "participacion_completa" | "asistencia_sin_actividad" | "inasistencia_confirmada";
+
+export interface ExcepcionAsistencia {
+  id_excepcion: string;
+  id_actividad: string;
+  id_usuario: string;
+  nombre_participante: string;
+  titulo_actividad: string;
+  hito: HitoAsistencia;
+  estado: EstadoExcepcionAsistencia;
+  motivo: string;
+  testigo: string;
+  evidencia: string;
+  reportada_en: string;
+  decision_motivo: string | null;
+  resuelta_en?: string | null;
+  nombre_revisor?: string | null;
+  resultado_finalizacion?: ResultadoFinalizacion | null;
+}
+
+export interface PanelAsistencia {
+  id_actividad: string;
+  titulo: string;
+  inicio_previsto: string;
+  fin_previsto: string;
+  sesion: { abierta_en: string; cerrada_en: string | null } | null;
+  puede_iniciar: boolean;
+  puede_cerrar: boolean;
+  puede_finalizar: boolean;
+  participantes: Array<{
+    id_usuario: string;
+    nombre: string;
+    estado_inscripcion: "activa";
+    entrada: EstadoExcepcionAsistencia | "confirmada_qr" | "sin_registro";
+    salida: EstadoExcepcionAsistencia | "confirmada_qr" | "sin_registro";
+    resultado_finalizacion: ResultadoFinalizacion | null;
+    estado_finalizacion: EstadoExcepcionAsistencia | null;
+  }>;
+}
+
+export interface ReporteFinalizacionAsistencia {
+  testigo: string;
+  evidencia_grupal: string;
+  resultados: Array<{ id_usuario: string; resultado: ResultadoFinalizacion }>;
+}
+
+export interface CodigoQrTemporal {
+  token: string;
+  hito: HitoQrAsistencia;
+  vence_en: string;
+}
+
+export interface ResultadoEscaneoAsistencia {
+  id_registro: string;
+  hito: HitoQrAsistencia;
+  registrado_en: string;
+  distancia_m: number;
+  precision_m: number;
 }
 
 export interface FiltrosCatalogo {

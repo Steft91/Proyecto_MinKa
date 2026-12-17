@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Module, NotFoundException, Param, ParseUUIDPipe, Post,
+  Body, Controller, Delete, ForbiddenException, Get, Module, NotFoundException, Param, ParseUUIDPipe, Post,
   Req, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
 import { IsOptional, IsString, MaxLength } from 'class-validator';
@@ -38,6 +38,9 @@ export class RegistrationGatewayController {
 
   @Post('activities/:id/registrations')
   async create(@Req() request: SessionRequest, @Param('id', ParseUUIDPipe) id: string) {
+    if (request.sesion!.roles.includes('administrador')) {
+      throw new ForbiddenException({ codigo: 'ADMINISTRADOR_NO_PARTICIPA', mensaje: 'La cuenta de administración no puede inscribirse como participante.' });
+    }
     const activity = await this.prisma.client.actividad.findFirst({
       where: { id_actividad: id, estado: 'publicada' }, select: { id_actividad: true },
     });

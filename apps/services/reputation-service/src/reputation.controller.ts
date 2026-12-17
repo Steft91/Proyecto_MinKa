@@ -1,12 +1,12 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
-import { IsIn, IsInt, IsString, IsUUID, MaxLength, Min } from "class-validator";
+import { IsIn, IsInt, IsString, IsUUID, MaxLength } from "class-validator";
 import { InternalRequestGuard } from "./internal-request.guard.js";
 import { ReputationService } from "./reputation.service.js";
 
 class ApplyMovementDto {
   @IsUUID() id_usuario!: string;
   @IsString() @MaxLength(180) evento_clave!: string;
-  @IsIn(["participacion", "cancelacion_tardia", "inasistencia", "correccion"]) tipo!: "participacion" | "cancelacion_tardia" | "inasistencia" | "correccion";
+  @IsIn(["participacion", "asistencia_sin_actividad", "cancelacion_tardia", "inasistencia", "correccion"]) tipo!: "participacion" | "asistencia_sin_actividad" | "cancelacion_tardia" | "inasistencia" | "correccion";
   @IsInt() puntos_delta!: number;
   @IsInt() estrellas_delta_tenths!: number;
 }

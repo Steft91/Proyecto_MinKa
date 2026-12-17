@@ -224,6 +224,7 @@ export class ActivityLifecycleService {
       puede_administrar: this.access.getPermissions(session).puede_administrar,
       inicio_previsto: content.inicio_previsto,
       fin_previsto: content.fin_previsto,
+      puede_gestionar_asistencia: session.id_usuario === activity.id_organizador_actual,
     };
   }
 }

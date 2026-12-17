@@ -22,6 +22,10 @@ export class AdminReviewController {
   pending(@Req() req: SessionRequest) {
     return this.review.listPending(req.sesion);
   }
+  @Get('approved-by-ai')
+  approvedByAi(@Req() req: SessionRequest) {
+    return this.review.listApprovedByAi(req.sesion);
+  }
   @Get(':id')
   detail(
     @Req() req: SessionRequest,

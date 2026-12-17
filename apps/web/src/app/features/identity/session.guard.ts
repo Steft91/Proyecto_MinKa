@@ -23,3 +23,15 @@ export const requireAdministrator: CanActivateFn = () => {
     }),
   );
 };
+
+export const requireCitizen: CanActivateFn = () => {
+  const auth = inject(AuthSessionService);
+  const router = inject(Router);
+  return auth.restoreSession().pipe(
+    map((session) => {
+      if (!session) return router.createUrlTree(['/iniciar-sesion']);
+      if (auth.canAdminister()) return router.createUrlTree(['/administracion/propuestas']);
+      return true;
+    }),
+  );
+};

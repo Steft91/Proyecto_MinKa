@@ -62,7 +62,7 @@ export class CatalogService {
       });
     }
     const rows = await this.prisma.client.actividad.findMany({
-      where: { estado: 'publicada' },
+      where: { estado: 'publicada', propuesta: { is: { id_propuesta_origen: null } } },
       include: publishedInclude,
     });
     const desde = filters.dateFrom
@@ -165,6 +165,8 @@ export class CatalogService {
       id_organizador_actual: row.id_organizador_actual,
       version_publicada: row.version_publicada,
       estado: 'publicada',
+      reprogramada_en: row.reprogramada_en?.toISOString() ?? null,
+      horario_anterior: this.previousSchedule(row.horario_anterior_json),
       categoria_codigo: contenido.categoria_codigo,
       titulo: contenido.titulo,
       descripcion: contenido.descripcion,
@@ -180,5 +182,12 @@ export class CatalogService {
         contenido.cupo_maximo - row._count.inscripciones,
       ),
     };
+  }
+
+  private previousSchedule(value: unknown): { inicio_previsto: string; fin_previsto: string } | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const previous = value as Record<string, unknown>;
+    if (typeof previous.inicio_previsto !== 'string' || typeof previous.fin_previsto !== 'string') return null;
+    return { inicio_previsto: previous.inicio_previsto, fin_previsto: previous.fin_previsto };
   }
 }

@@ -8,6 +8,9 @@ export class AdminReviewApiService {
   pending() {
     return this.http.get<PropuestaRevision[]>('/api/v1/admin/proposals/review');
   }
+  approvedByAi() {
+    return this.http.get<PropuestaRevision[]>('/api/v1/admin/proposals/approved-by-ai');
+  }
   detail(id: string) {
     return this.http.get<PropuestaRevision>(`/api/v1/admin/proposals/${encodeURIComponent(id)}`);
   }

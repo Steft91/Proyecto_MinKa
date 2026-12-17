@@ -23,7 +23,11 @@
       <header class="detail-heading">
         <span class="category-tag"
           >{{
-            proposal.estado === 'en_revision' ? 'En revisión administrativa' : 'Revisión cerrada'
+            proposal.estado === 'en_revision'
+              ? 'En revisión administrativa'
+              : proposal.estado === 'aprobada' && proposal.evaluacion?.resultado === 'favorable'
+                ? 'Aprobada automáticamente por IA'
+                : 'Revisión cerrada'
           }}
           · Versión {{ proposal.version_actual }}</span
         >
@@ -35,9 +39,10 @@
           <p>{{ proposal.descripcion }}</p>
           <h2>Finalidad comunitaria</h2>
           <p>{{ proposal.finalidad_comunitaria }}</p>
-          <h2>Evaluación y derivación</h2>
+          <h2>Explicación de la evaluación de IA</h2>
           @if (proposal.evaluacion; as evaluation) {
             <p>{{ evaluation.razones || 'La evaluación no incluye razones adicionales.' }}</p>
+            <p>Resultado registrado: {{ evaluation.resultado }}.</p>
             <ul>
               @for (alert of alerts(evaluation.indicadores_json); track alert) {
                 <li>{{ alert }}</li>

@@ -9,6 +9,8 @@
     "start": "node dist/main.js",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
+    "test:unit": "npm run build && node --test --test-isolation=none test/*.test.mjs",
+    "coverage": "npm run build && node --experimental-test-coverage --test --test-isolation=none --test-coverage-include='dist/**/*.js' --test-coverage-exclude='dist/generated/**' --test-coverage-exclude='dist/database/**' test/*.test.mjs",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy"
   },
