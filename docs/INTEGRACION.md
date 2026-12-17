@@ -17,6 +17,24 @@ manualmente.
 7. Integrar después de aprobación y checks verdes.
 8. Actualizar `PROGRESS.md` local con el estado real.
 
+## CI para `dev`, `test` y `main`
+
+El workflow `.github/workflows/ci.yml` se ejecuta al subir cambios a `dev`, `test` o
+`main`, al abrir o actualizar un Pull Request hacia esas ramas, y manualmente desde
+GitHub Actions. Sus jobs son secuenciales:
+
+1. ESLint de backend/contratos y Oxlint de la API.
+2. Pruebas unitarias de API, microservicios y frontend.
+3. Cobertura de API y de cada microservicio.
+4. Compilación de Angular, API y los cuatro microservicios.
+5. Prueba de integración de Sprint 3 contra PostgreSQL efímero.
+
+El workflow valida el código; no fusiona ramas ni promueve cambios automáticamente.
+Para usar los checks como requisito de merge, deben marcarse como obligatorios en la
+protección de ramas de GitHub. Las credenciales OAuth, Gemini y Gmail reales no se
+necesitan para estas pruebas: CI configura URLs de base de datos ficticias y el flujo
+de integración usa secretos sintéticos definidos por el script de pruebas.
+
 ## Commits semánticos
 
 Usar Conventional Commits con el formato:

@@ -1,0 +1,174 @@
+name: CI - MinKa
+
+on:
+  push:
+    branches: [dev, test, main]
+  pull_request:
+    branches: [dev, test, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-minka-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/minka_api_ci?schema=public
+  IDENTITY_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/minka_identity_ci?schema=public
+  REGISTRATION_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/minka_registration_ci?schema=public
+  REPUTATION_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/minka_reputation_ci?schema=public
+  NOTIFICATIONS_DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/minka_notifications_ci?schema=public
+
+jobs:
+  analisis-estatico:
+    name: Análisis estático
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v6
+
+      - name: Configurar Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: ESLint del backend y contratos
+        run: npm run lint:backend
+
+      - name: Oxlint de la API
+        run: npm run lint:api:oxlint
+
+  pruebas-unitarias:
+    name: Pruebas unitarias
+    needs: analisis-estatico
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v6
+
+      - name: Configurar Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar API y generar Prisma Client
+        run: npm run build:api
+
+      - name: Pruebas unitarias de la API
+        run: npm run test:api
+
+      - name: Pruebas unitarias de los microservicios
+        run: npm run test:unit:microservices
+
+      - name: Pruebas unitarias del frontend
+        run: npm run test:web
+
+  cobertura:
+    name: Cobertura backend y microservicios
+    needs: pruebas-unitarias
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v6
+
+      - name: Configurar Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Generar Prisma Client de la API
+        run: npm run build:api
+
+      - name: Medir cobertura de la API
+        run: npm run coverage:backend
+
+      - name: Medir cobertura de los cuatro microservicios
+        run: npm run coverage:microservices
+
+      - name: Publicar reporte de cobertura de la API
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobertura-api
+          path: apps/api/coverage/
+          if-no-files-found: warn
+          retention-days: 7
+
+  compilacion:
+    name: Compilación de aplicaciones y servicios
+    needs: cobertura
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v6
+
+      - name: Configurar Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar API
+        run: npm run build:api
+
+      - name: Compilar Identidad
+        run: npm run build:identity
+
+      - name: Compilar Inscripciones
+        run: npm run build:registration
+
+      - name: Compilar Reputación
+        run: npm run build:reputation
+
+      - name: Compilar Notificaciones
+        run: npm run build:notifications
+
+      - name: Compilar frontend Angular
+        run: npm run build:web
+
+  integracion-postgresql:
+    name: Integración Sprint 3 con PostgreSQL aislado
+    needs: compilacion
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v6
+
+      - name: Configurar Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Ejecutar integración contra bases PostgreSQL aisladas
+        run: npm run test:s3:integration
