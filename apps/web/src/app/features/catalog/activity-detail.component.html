@@ -1,0 +1,76 @@
+<section class="detail-page">
+  <a class="back-link" routerLink="/actividades" [queryParams]="backFilters"
+    >← Volver al catálogo</a
+  >
+  @if (state(); as result) {
+    @if (result.loading) {
+      <div class="state-panel" role="status">Cargando actividad…</div>
+    } @else if (result.error) {
+      <div class="state-panel" role="alert">
+        <h1>Actividad no disponible</h1>
+        <p>{{ result.error }}</p>
+        <button type="button" class="button-primary" (click)="retry()">Reintentar</button>
+      </div>
+    } @else if (result.activity; as activity) {
+      <header class="detail-heading">
+        <span class="category-tag">{{ result.category }}</span>
+        <h1>{{ activity.titulo }}</h1>
+        @if (canManage()) {
+          <a class="button-text" [routerLink]="['/actividades', activity.id_actividad, 'gestionar']">
+            Gestionar actividad
+          </a>
+        }
+        <p>La Mena 2 · Quito</p>
+      </header>
+      <div class="detail-layout">
+        <div class="detail-description">
+          @if (activity.reprogramada_en && activity.horario_anterior) {
+            <div class="notice" role="status">
+              <strong>Actividad reprogramada.</strong>
+              El horario cambió de {{ activity.horario_anterior.inicio_previsto | date: 'd MMM y, HH:mm' : '-0500' }}
+              a {{ activity.horario_anterior.fin_previsto | date: 'd MMM y, HH:mm' : '-0500' }}.
+              El nuevo horario es el que aparece en los detalles.
+            </div>
+          }
+          <h2>Sobre la actividad</h2>
+          <p>{{ activity.descripcion }}</p>
+          <h2>Finalidad comunitaria</h2>
+          <p>{{ activity.finalidad_comunitaria }}</p>
+        </div>
+        <aside class="detail-facts" aria-label="Información de la actividad">
+          <h2>Planifica tu participación</h2>
+          <dl>
+            <div>
+              <dt>Inicio</dt>
+              <dd>{{ activity.inicio_previsto | date: 'EEEE d MMMM y, HH:mm' : '-0500' }}</dd>
+            </div>
+            <div>
+              <dt>Finalización</dt>
+              <dd>{{ activity.fin_previsto | date: 'EEEE d MMMM y, HH:mm' : '-0500' }}</dd>
+            </div>
+            <div>
+              <dt>Lugar</dt>
+              <dd>{{ activity.direccion_lugar }}</dd>
+            </div>
+          </dl>
+          <div class="detail-availability">
+            <span class="availability" [class.full]="activity.cupos_disponibles === 0">
+              @if (activity.cupos_disponibles === 0) {
+                Cupos agotados
+              } @else {
+                {{ activity.cupos_disponibles }}
+                {{ activity.cupos_disponibles === 1 ? 'cupo disponible' : 'cupos disponibles' }}
+              }
+            </span>
+            <p>
+              Capacidad total de {{ activity.cupo_maximo }}
+              {{ activity.cupo_maximo === 1 ? 'persona' : 'personas' }}
+            </p>
+          </div>
+          <p class="timezone-note">Horarios de Ecuador continental (UTC−5).</p>
+          <app-register-button [activity]="activity" (changed)="retry()" />
+        </aside>
+      </div>
+    }
+  }
+</section>
