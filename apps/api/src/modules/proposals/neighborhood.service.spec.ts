@@ -81,7 +81,32 @@ describe('Validación geográfica con geometrías sintéticas', () => {
     );
   });
 
-  it.each(['{}', 'no es JSON', '{"type":"Polygon","coordinates":[]}'])(
+  it('rechaza cuando falta la variable de configuración', () => {
+    vi.stubEnv('MINKA_NEIGHBORHOOD_GEOJSON', '');
+
+    expect(() => service.geometry()).toThrow(
+      expect.objectContaining({ status: 503 }),
+    );
+  });
+
+  it.each([
+    'no es JSON',
+    'null',
+    '42',
+    '"texto"',
+    '{}',
+    '{"type":"Polygon"}',
+    '{"type":"LineString","coordinates":[]}',
+    '{"type":"MultiPolygon","coordinates":[]}',
+    '{"type":"Polygon","coordinates":[[]]}',
+    '{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1]]]}',
+    '{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0]]]}',
+    '{"type":"Polygon","coordinates":[[[181,0],[0,1],[1,1],[181,0]]]}',
+    '{"type":"Polygon","coordinates":[[[0,0],[0,91],[1,1],[0,0]]]}',
+    '{"type":"Polygon","coordinates":[[["x",0],[0,1],[1,1],["x",0]]]}',
+    '{"type":"Polygon","coordinates":[[[0],[0,1],[1,1],[0,0]]]}',
+    '{"type":"Feature","geometry":null,"properties":{}}',
+  ])(
     'rechaza configuración inválida %s',
     (raw) => {
       writeFileSync(file, raw);
