@@ -242,7 +242,12 @@ describe('ProposalsService', () => {
   it('compara el reintento idempotente con los campos publicados si no existe snapshot de evaluación', async () => {
     // ARRANGE
     const input = content();
-    const prior = { ...proposalRow(), id_propuesta_origen: null, solicitudes_evaluacion: [] };
+    const prior = proposalRow({
+      inicio_previsto: new Date(input.inicio_previsto),
+      fin_previsto: new Date(input.fin_previsto),
+      id_propuesta_origen: null,
+      solicitudes_evaluacion: [],
+    });
     const { service, mocks } = setup({ previous: prior });
 
     // ACT
