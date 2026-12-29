@@ -132,11 +132,7 @@ test.beforeEach(async ({ page }, testInfo) => {
       url: apiUrl + url.pathname + url.search,
       headers: { ...route.request().headers(), authorization: 'Bearer owner' },
     });
-    const status = response.status();
-    const headers = response.headers();
-    const body = await response.body();
-    await response.dispose();
-    await route.fulfill({ status, headers, body });
+    await route.fulfill({ response });
   });
 });
 
@@ -326,7 +322,9 @@ test('administración revisa, justifica y publica desde una pantalla móvil', as
 
 test('un ciudadano no accede a la revisión administrativa', async ({ page }) => {
   await page.goto('/administracion/propuestas');
-  await expect(page.getByRole('alert')).toContainText('requiere una cuenta administradora');
+  await expect(
+    page.getByText('Esta sección requiere una cuenta administradora.', { exact: true }),
+  ).toBeVisible();
 });
 
 test('entra con Google simulado, completa el perfil y accede a Mis propuestas', { tag: '@google-sign-in' }, async ({ page }) => {
