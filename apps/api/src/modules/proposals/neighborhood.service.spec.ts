@@ -67,6 +67,20 @@ describe('Validación geográfica con geometrías sintéticas', () => {
     expect(() => service.assertWithin(-0.28, -78.55)).not.toThrow();
   });
 
+  it('acepta puntos de La Mena 2 y del Campus Matriz ESPE, y bloquea el espacio entre ambas zonas', () => {
+    vi.stubEnv(
+      'MINKA_NEIGHBORHOOD_GEOJSON',
+      'docs/geo/la-mena-2-poligono.geojson',
+    );
+
+    expect(service.geometry()).toMatchObject({ type: 'MultiPolygon' });
+    expect(() => service.assertWithin(-0.25639, -78.55159)).not.toThrow();
+    expect(() => service.assertWithin(-0.31537, -78.44509)).not.toThrow();
+    expect(() => service.assertWithin(-0.28, -78.5)).toThrow(
+      expect.objectContaining({ status: 422 }),
+    );
+  });
+
   it.each(['{}', 'no es JSON', '{"type":"Polygon","coordinates":[]}'])(
     'rechaza configuración inválida %s',
     (raw) => {

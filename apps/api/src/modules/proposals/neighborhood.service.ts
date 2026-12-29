@@ -15,7 +15,8 @@ export class NeighborhoodService {
     if (!booleanPointInPolygon([longitud, latitud], this.geometry())) {
       throw new UnprocessableEntityException({
         codigo: 'FUERA_DEL_BARRIO',
-        mensaje: 'La ubicación debe estar dentro de La Mena 2.',
+        mensaje:
+          'La ubicación debe estar dentro de La Mena 2 o del Campus Matriz ESPE.',
       });
     }
   }
@@ -26,7 +27,7 @@ export class NeighborhoodService {
       throw new ServiceUnavailableException({
         codigo: 'BARRIO_NO_CONFIGURADO',
         mensaje:
-          'Falta configurar el límite geográfico de La Mena 2 para recibir propuestas.',
+          'Falta configurar las zonas geográficas permitidas para recibir propuestas.',
       });
     }
     try {
@@ -45,7 +46,8 @@ export class NeighborhoodService {
     } catch {
       throw new ServiceUnavailableException({
         codigo: 'BARRIO_NO_CONFIGURADO',
-        mensaje: 'No se pudo leer un límite geográfico válido de La Mena 2.',
+        mensaje:
+          'No se pudieron leer zonas geográficas válidas para recibir propuestas.',
       });
     }
   }
