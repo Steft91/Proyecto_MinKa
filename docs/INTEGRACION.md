@@ -28,6 +28,7 @@ GitHub Actions. Sus jobs son secuenciales:
 3. Cobertura de API y de cada microservicio.
 4. Compilación de Angular, API y los cuatro microservicios.
 5. Prueba de integración de Sprint 3 contra PostgreSQL efímero.
+6. Recorridos E2E del frontend con Playwright y datos sintéticos sobre PostgreSQL aislado.
 
 El workflow valida el código; no fusiona ramas ni promueve cambios automáticamente.
 Para usar los checks como requisito de merge, deben marcarse como obligatorios en la
@@ -81,14 +82,14 @@ artificiales o con fechas retroactivas.
 Las fechas se toman del cronograma vigente. La reunión debe ocurrir antes del cierre del
 sprint para detectar conflictos mientras todavía hay tiempo de corregirlos.
 
-| Sprint | Fechas de trabajo | Reunión recomendada | Objetivo |
-|---|---|---|---|
-| 1 | 26 oct–06 nov 2026 | 04 nov 2026 | Confirmar base Angular/NestJS, PostgreSQL, contratos iniciales y estado real de HU01–HU03. |
-| 2 | 09–19 nov 2026 | 16 nov 2026 y 19 nov 2026 | Probar propuesta → evaluación Gemini → revisión/auditoría → notificación. |
-| 3 | 23 nov–04 dic 2026 | 30 nov 2026 y 04 dic 2026 | Probar actividades, cupos, inscripciones, cancelaciones, eventos y correo. |
-| 4 | 07–18 dic 2026 | 14 dic 2026 y 18 dic 2026 | Probar QR, GPS, incidencias, resolución de participación y reputación. |
-| 5 | 21–30 dic 2026 | 28 dic 2026 y 30 dic 2026 | Probar reportes, PDF, autorización, auditoría y documentación. |
-| 6 | 04–08 ene 2027 | 06 ene 2027 y 08 ene 2027 | Ejecutar aceptación integral, respaldo/restauración y correcciones finales. |
+| Sprint | Fechas de trabajo  | Reunión recomendada       | Objetivo                                                                                   |
+| ------ | ------------------ | ------------------------- | ------------------------------------------------------------------------------------------ |
+| 1      | 26 oct–06 nov 2026 | 04 nov 2026               | Confirmar base Angular/NestJS, PostgreSQL, contratos iniciales y estado real de HU01–HU03. |
+| 2      | 09–19 nov 2026     | 16 nov 2026 y 19 nov 2026 | Probar propuesta → evaluación Gemini → revisión/auditoría → notificación.                  |
+| 3      | 23 nov–04 dic 2026 | 30 nov 2026 y 04 dic 2026 | Probar actividades, cupos, inscripciones, cancelaciones, eventos y correo.                 |
+| 4      | 07–18 dic 2026     | 14 dic 2026 y 18 dic 2026 | Probar QR, GPS, incidencias, resolución de participación y reputación.                     |
+| 5      | 21–30 dic 2026     | 28 dic 2026 y 30 dic 2026 | Probar reportes, PDF, autorización, auditoría y documentación.                             |
+| 6      | 04–08 ene 2027     | 06 ene 2027 y 08 ene 2027 | Ejecutar aceptación integral, respaldo/restauración y correcciones finales.                |
 
 La fecha de reunión es una puerta de integración, no una fecha para marcar tareas como
 terminadas automáticamente. Cada integrante debe llevar pruebas ejecutadas, cambios

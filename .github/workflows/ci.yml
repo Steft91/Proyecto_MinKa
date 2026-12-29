@@ -172,3 +172,18 @@ jobs:
 
       - name: Ejecutar integración contra bases PostgreSQL aisladas
         run: npm run test:s3:integration
+
+      - name: Instalar Google Chrome para Playwright
+        run: npx playwright install --with-deps chrome
+
+      - name: Ejecutar recorridos E2E del frontend
+        run: SKIP_S3_INTEGRATION=1 npm run test:web:e2e
+
+      - name: Guardar trazas E2E cuando existan
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trazas-e2e-frontend
+          path: apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
